@@ -2,6 +2,7 @@
  * End-to-end check on a Samsung Galaxy Tab sized viewport (Tab S9: 1280x800 CSS px, DPR 2).
  *
  *   npm run build:preview && node tests/e2e/tablet.mjs [--url http://localhost:4173/] [--out shots]
+ *   (parallel runs: [--dist /abs/outDir] [--port 4400] to serve another build on another port)
  *
  * Walks through onboarding, library, song page, a learn run played by a bot through the input
  * hub, results, progress, settings and the add-song flows; saves screenshots and fails on any
@@ -23,16 +24,19 @@ const argOf = (k, d) => {
 const OUT = resolve(argOf('--out', 'tests/e2e/shots'));
 const ONLY = argOf('--only', '');
 const SCALE = Number(argOf('--scale', '1'));
+const PORT = argOf('--port', '4317');
+const DIST = argOf('--dist', '');
 mkdirSync(OUT, { recursive: true });
 
 let server = null;
 let URL = argOf('--url', '');
 if (!URL) {
-  server = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', '4317', '--strictPort'], { stdio: 'pipe', env: { ...process.env } });
-  URL = 'http://localhost:4317/';
+  const extra = DIST ? ['--outDir', resolve(DIST)] : [];
+  server = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', PORT, '--strictPort', ...extra], { stdio: 'pipe', env: { ...process.env } });
+  URL = `http://localhost:${PORT}/`;
   await new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error('preview server did not start')), 30000);
-    server.stdout.on('data', (d) => String(d).includes('4317') && (clearTimeout(t), res()));
+    server.stdout.on('data', (d) => String(d).includes(PORT) && (clearTimeout(t), res()));
     server.on('exit', (c) => rej(new Error(`preview exited ${c}`)));
   });
 }
