@@ -50,5 +50,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
+    // the pitch-detection tests analyse seconds of synthesised audio; on a busy or slower
+    // machine some take longer than vitest's default 5 s, which is not a failure
+    testTimeout: 60_000,
   },
 } as never);

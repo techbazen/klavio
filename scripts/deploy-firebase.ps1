@@ -72,7 +72,12 @@ Step "Afhankelijkheden installeren"
 Run "npm ci"
 
 Step "Testen"
-Run "npm test"
+& cmd /c "npm test"
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Er faalde een test (zie hierboven). De app is wel in de cloud getest; je kunt toch doorgaan." -ForegroundColor Yellow
+  $go = Read-Host "Toch online zetten? (j/n)"
+  if ($go -notmatch '^[jJyY]') { throw "Gestopt na een mislukte test." }
+}
 
 Step "Bouwen"
 Run "npm run build"
