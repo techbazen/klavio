@@ -6,7 +6,9 @@
 #
 # Wat het doet: controleert Node.js en de Firebase CLI, logt in (eenmalig), kiest het project,
 # registreert een web-app (nodig voor /__/firebase/init.json), maakt zo nodig de Firestore-database
-# aan (eur3), installeert, test en bouwt de app en zet hosting plus Firestore-regels online.
+# aan (eur3), installeert, test en bouwt de app en zet eerst hosting en daarna de Firestore-regels
+# online. Is Firestore nog niet aangezet, dan staat de app toch online en zegt het script wat je
+# eenmalig in de console moet doen.
 # Je kunt het script veilig vaker draaien: wat al bestaat wordt overgeslagen.
 
 param([string]$Project = "")
@@ -67,7 +69,8 @@ try { $dbs = (& cmd /c "firebase firestore:databases:list --project $Project --j
 if (-not $dbs -or @($dbs).Count -eq 0) {
   & cmd /c "firebase firestore:databases:create `"(default)`" --location eur3 --project $Project"
   if ($LASTEXITCODE -ne 0) {
-    Write-Host "Kon de database niet automatisch aanmaken. Maak hem in de console: Build > Firestore Database > Database maken (productiemodus, eur3). Daarna dit script opnieuw draaien." -ForegroundColor Yellow
+    Write-Host "Kon de database niet automatisch aanmaken (geen probleem: de app zelf gaat zo wel online)." -ForegroundColor Yellow
+    Write-Host "Maak hem eenmalig in de console: https://console.firebase.google.com/project/$Project/firestore > 'Database maken' (productiemodus, eur3)." -ForegroundColor Yellow
   }
 } else {
   Write-Host "Firestore bestaat al."
@@ -87,8 +90,21 @@ if ($LASTEXITCODE -ne 0) {
 Step "Bouwen"
 Run "npm run build"
 
-Step "Online zetten (hosting + Firestore-regels)"
-Run "firebase deploy --only hosting,firestore --project $Project --non-interactive"
+Step "Online zetten (hosting)"
+Run "firebase deploy --only hosting --project $Project --non-interactive"
+Write-Host "De app staat online: https://$Project.web.app" -ForegroundColor Green
+
+Step "Firestore-regels en -indexen online zetten (voor back-up en synchronisatie)"
+& cmd /c "firebase deploy --only firestore --project $Project --non-interactive"
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ""
+  Write-Host "Firestore is nog niet klaar in dit project. De app werkt al wel (alles wordt op de tablet zelf bewaard);" -ForegroundColor Yellow
+  Write-Host "alleen back-up en synchronisatie tussen apparaten wachten hierop. Eenmalig:" -ForegroundColor Yellow
+  Write-Host "  1. Open https://console.firebase.google.com/project/$Project/firestore"
+  Write-Host "  2. Klik 'Database maken' > productiemodus > locatie eur3 (Europa) > Inschakelen."
+  Write-Host "  3. Wacht een minuut en draai dan:  firebase deploy --only firestore --project $Project"
+  Write-Host "     (of dit script nog een keer)."
+}
 
 Write-Host "`nKlaar! Open op de Galaxy Tab in Chrome: https://$Project.web.app" -ForegroundColor Green
 Write-Host "Eenmalig in de console (https://console.firebase.google.com/project/$Project/authentication/providers):"
