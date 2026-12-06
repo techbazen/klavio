@@ -54,7 +54,11 @@
 
 /* ---------- input mode cards ---------- */
 .im-cq { container-type: inline-size; }
-.im-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.im-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+/* four big cards do not fit next to each other on a medium-width stage: two by two */
+@container (min-width: 621px) and (max-width: 980px) {
+  .im-grid:not(.compact) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .im-card {
   display: flex; flex-direction: column; text-align: left; padding: 0; overflow: hidden;
   border: 2px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow);
@@ -192,3 +196,18 @@
 @keyframes nr-pop { from { transform: scale(0.6) translateY(6px); opacity: 0.2; } }
 @keyframes nr-bar { from { transform: scaleX(0.2); } }
 @keyframes nr-wait { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+
+/* ---------- real piano without listening ---------- */
+.fp-rows { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.fp-rows li { display: flex; gap: 12px; align-items: flex-start; }
+.fp-rows li > span:last-child { display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
+.fp-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--bg-2); color: var(--ink-2); flex: none; }
+.fp-pedal { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.fp-pedal-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; line-height: 1.4; }
+.fp-pedal-state {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 999px;
+  background: var(--bg-2); color: var(--ink-2); font-weight: 600; font-size: 14px;
+}
+.fp-pedal-state.on { background: rgba(46, 212, 122, 0.16); color: var(--right-deep); animation: fp-pop 0.35s ease; }
+@keyframes fp-pop { 0% { transform: scale(0.92); } 60% { transform: scale(1.05); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .fp-pedal-state.on { animation: none; } }

@@ -143,7 +143,8 @@ export interface AppSettings {
   masterVolume: number;
   pianoVolume: number;
   metronomeVolume: number;
-  inputMode: 'auto' | 'midi' | 'mic' | 'touch';
+  /** 'free': a real piano that Klavio does not listen to (practice without feedback). */
+  inputMode: 'auto' | 'midi' | 'mic' | 'touch' | 'free';
   midiInputId: string | null;
   midiOutputEcho: boolean;
   /** Extra latency compensation in ms applied to judged input timing. */

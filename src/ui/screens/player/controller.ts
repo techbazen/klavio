@@ -1,6 +1,6 @@
 import type { EngineStatus, EngineSummary, JudgementEvent, PracticeOptions } from '../../../core/contracts';
 import { DEFAULT_PRACTICE_OPTIONS } from '../../../core/contracts';
-import type { AppSettings, Hand, InputNoteEvent, Song } from '../../../core/types';
+import type { AppSettings, Hand, InputNoteEvent, PracticeMode, Song } from '../../../core/types';
 import { getAudioEngine } from '../../../audio/engine';
 import { PracticeEngine, type AutoCancelEvent } from '../../../practice/engine';
 import { Stage, type StageView } from '../../../render/stage';
@@ -8,6 +8,8 @@ import { getInputService } from '../../services/input';
 
 /** Height of the player HUD bar (CSS px); the paper staff is drawn below it. */
 const HUD_INSET_PX = 64;
+/** Velocity factor for Klavio's quiet guide playback while the user plays along on a real piano. */
+const GUIDE_SOFT = 0.4;
 
 export interface HudState {
   status: EngineStatus;
@@ -23,6 +25,10 @@ export interface HudState {
   view: StageView;
   audioReady: boolean;
   audioProgress: number;
+  /** Practising on a real piano that Klavio does not listen to (input mode 'free'). */
+  free: boolean;
+  /** Free mode, play along: Klavio plays softly along. */
+  guideSound: boolean;
 }
 
 export interface ControllerInit {
@@ -69,6 +75,13 @@ export class PlayerController {
   private activeMs = 0;
   private lastActiveTick = 0;
   private scrub: { pointerId: number; y: number; beat: number } | null = null;
+  /** Input mode 'free': nothing listens, so the user moves on by tapping or with a pedal. */
+  readonly free: boolean;
+  /** The mode the user picked; in free mode "play along" runs the engine as 'listen'. */
+  private uiMode: PracticeMode;
+  private guideSound = false;
+  private advanceTimer = 0;
+  private pressedFree: number[] = [];
 
   constructor(init: ControllerInit) {
     this.init = init;
@@ -92,7 +105,11 @@ export class PlayerController {
       colorBlind: false,
     });
     this.stage.setSong(init.song);
-    this.engine = new PracticeEngine(init.song, opts, () => performance.now() / 1000);
+    this.free = init.settings.inputMode === 'free';
+    this.uiMode = opts.mode;
+    // free mode: no count-in (a tap starts right away; a step back must not count in again)
+    const engineOpts: PracticeOptions = this.free ? { ...opts, mode: this.engineMode(opts.mode), countInBars: 0 } : opts;
+    this.engine = new PracticeEngine(init.song, engineOpts, () => performance.now() / 1000);
     this.hud = {
       status: 'ready',
       beat: 0,
@@ -107,6 +124,8 @@ export class PlayerController {
       view: init.view,
       audioReady: false,
       audioProgress: 0,
+      free: this.free,
+      guideSound: false,
     };
     this.wireEngine();
     this.wireInput();
@@ -126,6 +145,16 @@ export class PlayerController {
 
   private get lang(): 'nl' | 'en' {
     return this.settings.language;
+  }
+
+  /** Free mode cannot judge playing along, so the engine just runs the song ('listen'). */
+  private engineMode(m: PracticeMode): PracticeMode {
+    return this.free && m === 'play' ? 'listen' : m;
+  }
+
+  /** Free mode, play along: Klavio is silent unless the user asks for the soft guide. */
+  private get muted(): boolean {
+    return this.free && this.uiMode === 'play' && !this.guideSound;
   }
 
   private wireEngine() {
@@ -153,7 +182,9 @@ export class PlayerController {
         this.pushHud(true);
       }),
       e.on('autoNote', (a: { midi: number; velocity: number; durationSec: number; atSec: number; hand: Hand }) => {
-        audio.schedulePerf(a.midi, a.velocity, a.durationSec, a.atSec);
+        if (this.muted) return;
+        const soft = this.free && this.uiMode === 'play';
+        audio.schedulePerf(a.midi, soft ? a.velocity * GUIDE_SOFT : a.velocity, a.durationSec, a.atSec);
         // tell the microphone not to mistake our own playback for the user
         const until = (a.atSec + Math.min(a.durationSec, 1.2)) * 1000 + 150;
         this.autoUntil.set(a.midi, Math.max(this.autoUntil.get(a.midi) ?? 0, until));
@@ -181,6 +212,17 @@ export class PlayerController {
       e.on('finished', (sum: EngineSummary) => {
         this.releaseWakeLock();
         audio.allNotesOff();
+        if (this.free) {
+          // no stars without listening: a friendly "done" instead
+          if (this.uiMode !== 'listen') audio.sfx('success');
+          this.init.onFinished(sum);
+          return;
+        }
+        if (this.uiMode === 'listen') {
+          // only listened: no stars, no jingle
+          this.init.onFinished(sum);
+          return;
+        }
         if (sum.stars > 0) getInputService().ignoreMicFor(1600);
         if (sum.stars === 3) audio.sfx('star');
         else if (sum.stars > 0) audio.sfx('success');
@@ -230,8 +272,14 @@ export class PlayerController {
         svc.hub.emit({ type: 'on', midi, velocity: 0.75, timeMs: performance.now(), source: 'touch' });
         return;
       }
-      // drag on the note area scrubs while paused/ready
       const st = this.engine.status;
+      // free mode, learn: a tap on the note area moves on to the next note
+      if (this.free && this.uiMode === 'learn' && (st === 'waiting' || st === 'playing')) {
+        e.preventDefault();
+        this.advance();
+        return;
+      }
+      // drag on the note area scrubs while paused/ready
       if (st === 'paused' || st === 'ready' || st === 'finished') {
         this.scrub = { pointerId: e.pointerId, y: e.clientY, beat: this.engine.beat };
         cv.setPointerCapture?.(e.pointerId);
@@ -292,7 +340,7 @@ export class PlayerController {
     const frame = this.engine.frame();
     const waiting = frame.status === 'waiting';
     const waitingSec = waiting ? (now - this.waitingSince) / 1000 : 0;
-    const hintLevel = waiting && frame.mode === 'learn' ? (this.wrongWhileWaiting >= 3 || waitingSec > 4.5 ? 2 : waitingSec > 1.5 || this.wrongWhileWaiting >= 1 ? 1 : 0) : 0;
+    const hintLevel = waiting && frame.mode === 'learn' && this.free ? 1 : waiting && frame.mode === 'learn' ? (this.wrongWhileWaiting >= 3 || waitingSec > 4.5 ? 2 : waitingSec > 1.5 || this.wrongWhileWaiting >= 1 ? 1 : 0) : 0;
     this.stage.draw(frame, { hintLevel, waitingSec });
     // practice-time accounting: count time while actively playing/waiting
     const st = frame.status;
@@ -371,10 +419,85 @@ export class PlayerController {
   }
 
   setOptions(p: Partial<PracticeOptions>) {
-    this.engine.setOptions(p);
+    if (p.mode) this.uiMode = p.mode;
+    this.engine.setOptions(this.free && p.mode ? { ...p, mode: this.engineMode(p.mode) } : p);
     this.hud.opts = { ...this.hud.opts, ...p };
     if ('loop' in p) this.hud.loop = p.loop ?? null;
     if (p.hands || p.mode) getAudioEngine().allNotesOff();
+    this.pushHud(true);
+  }
+
+  /**
+   * Free mode, learn: the user played the shown notes on their own piano (tap / pedal), so
+   * credit them and move on. Silent: the real piano already sounded.
+   */
+  advance() {
+    if (!this.free || this.uiMode !== 'learn') return;
+    const st = this.engine.status;
+    if (st === 'ready') {
+      void this.start();
+      return;
+    }
+    // 'playing': still gliding to the next note (a long note can take seconds). The tap means
+    // that note was played already: jump there, so every tap counts right away.
+    if (st === 'playing') {
+      const target = this.nextOnset(this.engine.frame().beat);
+      if (target == null) return;
+      this.engine.seek(target);
+      this.engine.tick();
+    } else if (st !== 'waiting') return;
+    const midis = [...this.engine.frame().expected];
+    if (!midis.length) return;
+    const now = performance.now();
+    // a chord still held from the previous step would not count again: release it first
+    window.clearTimeout(this.advanceTimer);
+    for (const midi of this.pressedFree) this.engine.input({ type: 'off', midi, velocity: 0, timeMs: now, source: 'touch' });
+    this.pressedFree = midis;
+    for (const midi of midis) this.engine.input({ type: 'on', midi, velocity: 0.7, timeMs: now, source: 'touch' });
+    this.advanceTimer = window.setTimeout(() => {
+      const t = performance.now();
+      for (const midi of this.pressedFree) this.engine.input({ type: 'off', midi, velocity: 0, timeMs: t, source: 'touch' });
+      this.pressedFree = [];
+    }, 120);
+    this.pushHud(true);
+  }
+
+  /** First onset of the practised hands after `beat` (inside the loop, if any). */
+  private nextOnset(beat: number): number | null {
+    const hands = this.hud.opts.hands;
+    const loop = this.engine.frame().loop;
+    let best: number | null = null;
+    for (const n of this.song.notes) {
+      if (hands !== 'both' && n.hand !== hands) continue;
+      if (n.start > beat + 1e-3 && (!loop || n.start < loop.endBeat - 1e-6) && (best == null || n.start < best)) best = n.start;
+    }
+    return best;
+  }
+
+  /** Free mode, learn: back to the previous note (chord) of the hands being practised. */
+  back() {
+    if (!this.free || this.uiMode !== 'learn') return;
+    const st = this.engine.status;
+    if (st !== 'waiting' && st !== 'playing' && st !== 'paused') return;
+    const frame = this.engine.frame();
+    const hands = this.hud.opts.hands;
+    const loopStart = frame.loop ? frame.loop.startBeat : 0;
+    const cur = frame.beat;
+    let prev = -1;
+    for (const n of this.song.notes) {
+      if (hands !== 'both' && n.hand !== hands) continue;
+      if (n.start < cur - 1e-3 && n.start >= loopStart - 1e-6 && n.start > prev) prev = n.start;
+    }
+    if (prev < 0) return;
+    this.engine.seek(prev);
+    this.pushHud(true);
+  }
+
+  /** Free mode, play along: let Klavio play softly along (or not). */
+  setGuideSound(on: boolean) {
+    this.guideSound = on;
+    this.hud.guideSound = on;
+    if (!on) getAudioEngine().allNotesOff();
     this.pushHud(true);
   }
 
@@ -414,6 +537,7 @@ export class PlayerController {
 
   destroy() {
     this.destroyed = true;
+    window.clearTimeout(this.advanceTimer);
     cancelAnimationFrame(this.raf);
     this.offInput?.();
     this.unsubs.forEach((u) => u());

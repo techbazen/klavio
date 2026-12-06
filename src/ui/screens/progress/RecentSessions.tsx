@@ -17,6 +17,7 @@ const STR = {
     deleted: 'Verwijderd nummer',
     accuracy: 'nauwkeurig',
     listenOnly: 'geluisterd',
+    freeOnly: 'geoefend, zonder score',
     more: 'Toon meer',
     emptyT: 'Nog geen sessies',
     emptyS: 'Speel je eerste nummer: je sessies verschijnen hier, met sterren en nauwkeurigheid.',
@@ -32,6 +33,7 @@ const STR = {
     deleted: 'Deleted song',
     accuracy: 'accuracy',
     listenOnly: 'listened',
+    freeOnly: 'practised, no score',
     more: 'Show more',
     emptyT: 'No sessions yet',
     emptyS: 'Play your first song: your sessions show up here, with stars and accuracy.',
@@ -126,6 +128,8 @@ export function RecentSessions({
             const title = song?.title ?? t('deleted');
             const when = relativeDay(s.startedAt, lang, now);
             const listen = s.mode === 'listen';
+            // practised on a real piano without listening: nothing was scored
+            const unscored = !listen && !(s.notesTotal > 0);
             const pct = Math.round(s.accuracy * 100);
             return (
               <li key={s.id}>
@@ -153,6 +157,8 @@ export function RecentSessions({
                   <span className="pg-session-score">
                     {listen ? (
                       <span className="muted small">{t('listenOnly')}</span>
+                    ) : unscored ? (
+                      <span className="muted small">{t('freeOnly')}</span>
                     ) : (
                       <>
                         <Stars value={starsFor(s.accuracy)} size={16} />

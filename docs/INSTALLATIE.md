@@ -29,7 +29,19 @@ staan compact in Firestore, dus het gratis Spark-abonnement is genoeg.
 
 ## 2a. Deployen vanaf je eigen computer (Firebase CLI)
 
-Open een terminal in de map van het project:
+**Snelste weg (Windows):** haal de code op en draai het script. Het regelt login, project,
+web-app, Firestore-database, testen, bouwen en online zetten:
+
+```powershell
+cd D:\TechBazen
+git clone https://github.com/techbazen/klavio
+cd klavio
+powershell -ExecutionPolicy Bypass -File scripts\deploy-firebase.ps1
+```
+
+Later bijwerken: `git pull` en hetzelfde script nog eens draaien.
+
+Of stap voor stap, in een terminal in de map van het project:
 
 ```bash
 npm ci                      # eenmalig: afhankelijkheden installeren
@@ -73,8 +85,12 @@ request maakt hij een tijdelijke preview-link.
   vertraging herkend, inclusief aanslagsterkte en sustainpedaal.
 - **Bluetooth-MIDI**: koppel de piano eerst in de Android-instellingen (of via de app van de
   fabrikant). Daarna verschijnt hij in Klavio als MIDI-apparaat.
-- **Microfoon (akoestische piano)**: kies in *Instellingen → Invoer* voor Microfoon en geef
-  toestemming. Leg de tablet op de lessenaar. Gebruik *Vertraging meten* voor de beste timing.
+- **Microfoon (akoestische piano)**: kies in *Instellingen → Piano verbinden* voor Akoestische
+  piano en geef toestemming. Leg de tablet op de lessenaar. Gebruik *Vertraging meten* voor de
+  beste timing. Werkt alleen via het https-adres, niet in de artefact-preview.
+- **Echte piano, zonder meeluisteren**: gewoon oefenen. Klavio laat de noten zien; bij *Leren*
+  tik je op het scherm (of druk je op een Bluetooth-bladomslagpedaal) voor de volgende noot, bij
+  *Meespelen* lopen de noten in jouw tempo door. Geen sterren, wel oefentijd.
 - **Zonder piano**: speel op het toetsenbord op het scherm (meerdere vingers tegelijk mogelijk).
 
 ## 4. Lokaal ontwikkelen

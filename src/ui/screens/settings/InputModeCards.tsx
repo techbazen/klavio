@@ -1,10 +1,10 @@
-import { Bluetooth, Check, Hand, Mic, Piano, Usb } from 'lucide-react';
+import { BookOpen, Bluetooth, Check, Hand, Mic, Piano, Usb } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useStrings } from '../../i18n';
 import { MODE_STR } from './strings';
 import './shared.css';
 
-export type PlayMode = 'midi' | 'mic' | 'touch';
+export type PlayMode = 'midi' | 'mic' | 'touch' | 'free';
 
 /** Little keyboard drawn into the mode illustrations. */
 function KeysRow({ x, y, w, h, n }: { x: number; y: number; w: number; h: number; n: number }) {
@@ -66,6 +66,24 @@ export function ModeArt({ mode }: { mode: PlayMode }) {
       </svg>
     );
   }
+  if (mode === 'free') {
+    // the tablet only shows the notes (no microphone, no cable); a tap moves on
+    return (
+      <svg viewBox="0 0 160 96" className="im-art" aria-hidden="true">
+        <Tablet x={46} y={4} w={68} h={44}>
+          <rect x={58} y={12} width={5} height={14} rx={2} fill="var(--right)" />
+          <rect x={70} y={19} width={5} height={9} rx={2} fill="var(--left)" />
+          <rect x={82} y={10} width={5} height={18} rx={2} fill="var(--right)" />
+          <rect x={52} y={33} width={56} height={2} fill="var(--felt)" />
+          <rect x={95} y={37} width={14} height={8} rx={4} fill="var(--brass)" />
+          <path d="M100 39.2 l3 1.8 -3 1.8" fill="none" stroke="#15121b" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" />
+        </Tablet>
+        <rect x={6} y={58} width={148} height={34} rx={4} fill="#5a3a2a" />
+        <KeysRow x={10} y={63} w={140} h={26} n={14} />
+        <circle cx={128} cy={44} r={7} fill="var(--brass)" opacity={0.28} className="im-ripple" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 160 96" className="im-art" aria-hidden="true">
       <Tablet x={14} y={8} w={132} h={80}>
@@ -81,7 +99,7 @@ export function ModeArt({ mode }: { mode: PlayMode }) {
   );
 }
 
-/** The three ways to play, as big selectable cards. */
+/** The four ways to play, as big selectable cards. */
 export function InputModeCards({
   value,
   onChange,
@@ -110,6 +128,7 @@ export function InputModeCards({
       ),
     },
     { mode: 'mic', title: t('mic'), desc: t('micDesc'), icon: <Mic size={18} /> },
+    { mode: 'free', title: t('free'), desc: t('freeDesc'), icon: <BookOpen size={18} /> },
     { mode: 'touch', title: t('touch'), desc: t('touchDesc'), icon: <Hand size={18} /> },
   ];
   return (

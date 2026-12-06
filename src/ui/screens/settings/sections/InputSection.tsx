@@ -17,6 +17,7 @@ import { S } from '../strings';
 import { Group, SectionHead, SliderRow } from '../ui';
 import { MicPanel } from './MicPanel';
 import { MidiPanel } from './MidiPanel';
+import { FreePanel } from './FreePanel';
 
 function TouchPanel({ hub }: { hub: InputHubExt }) {
   const t = useStrings(S);
@@ -144,7 +145,8 @@ export function InputSection({ headingId }: { headingId: string }) {
       {midiOn && <MidiPanel hub={hub} midi={midi} env={env} />}
       {mode === 'mic' && <MicPanel hub={hub} mic={mic} env={env} />}
       {mode === 'touch' && <TouchPanel hub={hub} />}
-      <LatencyCard method={mode === 'mic' ? 'listen' : 'tap'} hub={hub} mic={mode === 'mic' ? mic : null} />
+      {mode === 'free' && <FreePanel />}
+      {mode !== 'free' && <LatencyCard method={mode === 'mic' ? 'listen' : 'tap'} hub={hub} mic={mode === 'mic' ? mic : null} />}
     </div>
   );
 }

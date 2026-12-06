@@ -35,8 +35,8 @@ const EPS = 1e-6;
 
 const HAND_NL: Record<HandsSel, string> = { R: 'Rechterhand', L: 'Linkerhand', both: 'Beide handen' };
 const HAND_EN: Record<HandsSel, string> = { R: 'Right hand', L: 'Left hand', both: 'Both hands' };
-const MODE_NL: Record<PracticeMode, string> = { learn: 'Leren', play: 'Spelen', listen: 'Luisteren' };
-const MODE_EN: Record<PracticeMode, string> = { learn: 'Learn', play: 'Play', listen: 'Listen' };
+const MODE_NL: Record<PracticeMode, string> = { learn: 'Leren', play: 'Meespelen', listen: 'Luisteren' };
+const MODE_EN: Record<PracticeMode, string> = { learn: 'Learn', play: 'Play along', listen: 'Listen' };
 const MODE_RANK: Record<PracticeMode, number> = { listen: 0, learn: 1, play: 2 };
 
 /** Build the result key of a step. */

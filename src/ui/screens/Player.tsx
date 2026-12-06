@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Hand,
   Maximize2,
@@ -8,6 +10,8 @@ import {
   Repeat,
   RotateCcw,
   Timer,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +28,8 @@ import { useStrings } from '../i18n';
 import { navigate, setLeaveGuard, useRouter } from '../router';
 import { getInputService } from '../services/input';
 import { debugHook } from '../debugHook';
+import { NEXT_KEYS, PREV_KEYS } from './settings/sections/FreePanel';
+import { formatDuration } from '../components/common';
 import { PlayerController, type HudState } from './player/controller';
 import './player/player.css';
 
@@ -31,9 +37,28 @@ const STR = {
   nl: {
     back: 'Terug',
     learn: 'Leren',
-    play: 'Oefenen',
+    play: 'Meespelen',
     perform: 'Optreden',
     listen: 'Luisteren',
+    descLearn: 'Noot voor noot: Klavio wacht tot je de juiste toets speelt.',
+    descPlay: 'De noten lopen door in de maat, in jouw tempo. Je krijgt een score.',
+    descListen: 'Klavio speelt het voor en de toetsen lichten op. Jij kijkt en luistert.',
+    descLearnFree: 'Noot voor noot: speel de noot op je piano en tik dan op het scherm of druk op je pedaal.',
+    descPlayFree: 'De noten lopen door in jouw tempo en jij speelt mee op je piano. Zonder score.',
+    startHintFree: 'Tik op Start. Klavio luistert niet mee: jij bepaalt het tempo.',
+    inputFree: 'Echte piano (zonder meeluisteren)',
+    freeNext: 'Volgende',
+    freePrev: 'Vorige',
+    freeTip: 'Gespeeld? Tik op het scherm of druk op je pedaal',
+    guideOn: 'Klavio speelt zacht mee',
+    guideOff: 'Klavio speelt niet mee',
+    freeDone: 'Goed geoefend!',
+    freeTime: 'Oefentijd: {t}',
+    listenDone: 'Mooi geluisterd!',
+    listenBody: 'Nu zelf proberen? Bij Leren wacht Klavio bij elke noot tot je hem speelt.',
+    listenLearn: 'Nu zelf leren',
+    listenAgain: 'Nog eens luisteren',
+    freeNoStars: 'Zonder meeluisteren geeft Klavio geen sterren. Wil je sterren verdienen? Kies bij Instellingen → Piano verbinden een digitale piano of de microfoon.',
     left: 'Links',
     right: 'Rechts',
     both: 'Beide',
@@ -88,9 +113,28 @@ const STR = {
   en: {
     back: 'Back',
     learn: 'Learn',
-    play: 'Practice',
+    play: 'Play along',
     perform: 'Perform',
     listen: 'Listen',
+    descLearn: 'Note by note: Klavio waits until you play the right key.',
+    descPlay: 'The notes keep moving in time, at your tempo. You get a score.',
+    descListen: 'Klavio plays it for you and the keys light up. You watch and listen.',
+    descLearnFree: 'Note by note: play the note on your piano, then tap the screen or press your pedal.',
+    descPlayFree: 'The notes keep moving at your tempo and you play along on your piano. No score.',
+    startHintFree: 'Tap Start. Klavio does not listen: you set the pace.',
+    inputFree: 'Real piano (without listening)',
+    freeNext: 'Next',
+    freePrev: 'Previous',
+    freeTip: 'Played it? Tap the screen or press your pedal',
+    guideOn: 'Klavio plays softly along',
+    guideOff: 'Klavio stays silent',
+    freeDone: 'Well practised!',
+    freeTime: 'Practice time: {t}',
+    listenDone: 'Nicely listened!',
+    listenBody: 'Try it yourself? In Learn, Klavio waits at every note until you play it.',
+    listenLearn: 'Learn it now',
+    listenAgain: 'Listen again',
+    freeNoStars: 'Without listening Klavio gives no stars. Want to earn stars? Pick a digital piano or the microphone in Settings → Connect piano.',
     left: 'Left',
     right: 'Right',
     both: 'Both',
@@ -208,6 +252,9 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
   const [tempoOpen, setTempoOpen] = useState(false);
   const [inputLabel, setInputLabel] = useState('');
   const loggedRef = useRef(false);
+  // practising on a real piano that Klavio does not listen to (fixed for this run)
+  const [free] = useState(() => settings.inputMode === 'free');
+  const [practisedSec, setPractisedSec] = useState(0);
 
   useEffect(() => {
     const cv = canvasRef.current;
@@ -221,6 +268,7 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
       view,
       onHud: setHud,
       onFinished: (s) => {
+        setPractisedSec(ctrlRef.current?.practiceSec ?? 0);
         setSummary(s);
         void persistResult(s);
       },
@@ -230,7 +278,9 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
     debugHook.player = ctrl;
     const svc = getInputService();
     void svc.ensureStarted(settings);
-    const offStatus = svc.onStatus((s) => setInputLabel(s.midiName ? t('inputMidi', { name: s.midiName }) : s.mic ? t('inputMic') : t('inputTouch')));
+    const offStatus = svc.onStatus((s) =>
+      setInputLabel(free ? t('inputFree') : s.midiName ? t('inputMidi', { name: s.midiName }) : s.mic ? t('inputMic') : t('inputTouch')),
+    );
     const onVis = () => document.hidden && ctrl.pause();
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -264,10 +314,27 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
     return () => setLeaveGuard(null);
   }, []);
 
-  // Pause on Android back gesture / escape is handled by router; space toggles pause on keyboards
+  // Pause on Android back gesture / escape is handled by router; space toggles pause on keyboards.
+  // Free mode, learn: page-turner pedals (they act as a keyboard) and Space / arrows move on or back.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      const el = e.target as HTMLElement | null;
+      const onControl = !!el && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(el.tagName);
+      const c = ctrlRef.current;
+      if (free && c && hud?.opts.mode === 'learn' && !summary && !paused) {
+        const st = hud.status;
+        if (NEXT_KEYS.has(e.code) && (st === 'waiting' || st === 'playing' || st === 'ready') && !(onControl && (e.code === 'Space' || e.code.endsWith('Enter')))) {
+          e.preventDefault();
+          if (!e.repeat) c.advance();
+          return;
+        }
+        if (PREV_KEYS.has(e.code) && (st === 'waiting' || st === 'playing') && !onControl) {
+          e.preventDefault();
+          if (!e.repeat) c.back();
+          return;
+        }
+      }
+      if (e.code === 'Space' && !(onControl && el?.tagName === 'BUTTON')) {
         e.preventDefault();
         togglePause();
       }
@@ -283,8 +350,10 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
     if (!ctrl || loggedRef.current) return;
     loggedRef.current = true;
     const result: StepResult = { stars: s.stars, accuracy: s.accuracy, score: s.score, at: Date.now() };
+    // without listening there is nothing to score: only the practice time counts
+    const judged = !free;
     try {
-      if ((config.opts.mode ?? 'learn') !== 'listen') await repo.recordStepResult(song.id, stepKey, result);
+      if (judged && (config.opts.mode ?? 'learn') !== 'listen') await repo.recordStepResult(song.id, stepKey, result);
       await repo.addPracticeTime(song.id, ctrl.practiceSec);
       await repo.logSession({
         id: `${song.id}-${ctrl.startedAt}`,
@@ -294,9 +363,9 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
         mode: (config.opts.mode ?? 'learn') as PracticeMode,
         hands: (config.opts.hands ?? 'both') as HandsSel,
         speed: config.opts.speed ?? 1,
-        accuracy: s.accuracy,
-        notesHit: s.notesHit,
-        notesTotal: s.notesTotal,
+        accuracy: judged ? s.accuracy : 0,
+        notesHit: judged ? s.notesHit : 0,
+        notesTotal: judged ? s.notesTotal : 0,
         updatedAt: Date.now(),
       });
     } catch (e) {
@@ -318,9 +387,9 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
         mode: (config.opts.mode ?? 'learn') as PracticeMode,
         hands: (config.opts.hands ?? 'both') as HandsSel,
         speed: config.opts.speed ?? 1,
-        accuracy: sum.accuracy,
-        notesHit: sum.notesHit,
-        notesTotal: sum.notesTotal,
+        accuracy: free ? 0 : sum.accuracy,
+        notesHit: free ? 0 : sum.notesHit,
+        notesTotal: free ? 0 : sum.notesTotal,
         updatedAt: Date.now(),
       });
     } catch (e) {
@@ -373,6 +442,17 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
               { value: 'R', label: <span className="hand-dot r">R</span> },
             ]}
           />
+          {free && opts?.mode === 'play' && (
+            <button
+              className={`icon-btn dark ${hud?.guideSound ? 'on' : ''}`}
+              aria-label={hud?.guideSound ? t('guideOn') : t('guideOff')}
+              aria-pressed={!!hud?.guideSound}
+              title={hud?.guideSound ? t('guideOn') : t('guideOff')}
+              onClick={() => ctrlRef.current?.setGuideSound(!hud?.guideSound)}
+            >
+              {hud?.guideSound ? <Volume2 size={20} /> : <VolumeX size={20} />}
+            </button>
+          )}
           <button className={`icon-btn dark ${tempoOpen ? 'on' : ''}`} aria-label={t('tempo')} onClick={() => setTempoOpen((v) => !v)}>
             <Timer size={20} />
             <span className="tiny num">{Math.round((opts?.speed ?? 1) * 100)}%</span>
@@ -410,22 +490,34 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
         </div>
       )}
 
-      {hud && hud.combo >= 5 && (status === 'playing' || status === 'waiting') && (
+      {hud && !free && hud.combo >= 5 && (status === 'playing' || status === 'waiting') && (
         <div className="combo" key={Math.floor(hud.combo / 10)}>
           <span className="num">{hud.combo}</span>
           <small>{t('combo')}</small>
         </div>
       )}
 
-      {hud && status === 'waiting' && hud.waitingSec > 2.5 && (
+      {hud && status === 'waiting' && hud.waitingSec > 2.5 && !free && (
         <div className="wait-tip">{t('waiting')}</div>
+      )}
+
+      {free && opts?.mode === 'learn' && (status === 'waiting' || status === 'playing') && !summary && (
+        <div className="free-nav">
+          {hud && status === 'waiting' && hud.waitingSec > 3 && <div className="free-tip">{t('freeTip')}</div>}
+          <button className="free-btn prev" onClick={(e) => { e.currentTarget.blur(); ctrlRef.current?.back(); }} aria-label={t('freePrev')}>
+            <ChevronLeft size={26} />
+          </button>
+          <button className="free-btn next" onClick={(e) => { e.currentTarget.blur(); ctrlRef.current?.advance(); }}>
+            {t('freeNext')} <ChevronRight size={26} />
+          </button>
+        </div>
       )}
 
       {ready && !summary && (
         <div className="start-overlay">
           <div className="start-card">
             <h2>{t('tapToStart')}</h2>
-            <p className="muted-dark">{t('startHint')}</p>
+            <p className="muted-dark">{free ? t('startHintFree') : t('startHint')}</p>
             <div className="row wrap" style={{ justifyContent: 'center' }}>
               <Segmented
                 dark
@@ -438,6 +530,9 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
                 ]}
               />
             </div>
+            <p className="mode-desc" aria-live="polite">
+              {modeDesc(opts?.mode ?? 'learn', free, t)}
+            </p>
             <button className="btn primary big" disabled={!hud?.audioReady} onClick={() => ctrlRef.current?.start()}>
               <Play size={22} /> {hud?.audioReady ? t('start') : t('loading', { p: 0 })}
             </button>
@@ -468,6 +563,7 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
                     { value: 'listen', label: t('listen') },
                   ]}
                 />
+                <p className="mode-desc small">{modeDesc(opts.mode, free, t)}</p>
               </div>
               <div className="field">
                 <label>{t('hands')}</label>
@@ -520,7 +616,39 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
         </Modal>
       )}
 
-      {summary && (
+      {summary && config.opts.mode === 'listen' && (
+        <ListenResults
+          t={t}
+          onLearn={() => onConfig({ ...config, stepKey: null, stepTitle: undefined, opts: { ...config.opts, mode: 'learn' } })}
+          onAgain={() => onConfig({ ...config })}
+          onSong={() => navigate({ name: 'song', id: song.id }, { replace: true })}
+        />
+      )}
+
+      {summary && free && config.opts.mode !== 'listen' && (
+        <FreeResults
+          seconds={practisedSec}
+          t={t}
+          onAgain={() => onConfig({ ...config })}
+          onSong={() => navigate({ name: 'song', id: song.id }, { replace: true })}
+          onNext={() => {
+            // nothing is scored, so simply the next step of the learning path
+            const path = buildLearningPath(song);
+            const i = config.stepKey ? path.findIndex((s) => s.key === config.stepKey) : -1;
+            const step = i >= 0 ? path[i + 1] : undefined;
+            if (!step) return navigate({ name: 'song', id: song.id }, { replace: true });
+            onConfig({
+              songId: song.id,
+              stepKey: step.key,
+              stepTitle: useAppStore.getState().settings.language === 'en' ? step.titleEn : step.title,
+              arrangement: config.arrangement,
+              opts: { ...config.opts, mode: step.mode, hands: step.hands, speed: step.speed, loop: step.sectionId ? step.range : null },
+            });
+          }}
+        />
+      )}
+
+      {summary && !free && config.opts.mode !== 'listen' && (
         <Results
           song={arranged}
           summary={summary}
@@ -744,6 +872,73 @@ function Results({ song, summary, judgements, mode, hands, t, onAgain, onNext, o
             </button>
           </div>
         )}
+        <div className="row wrap res-actions">
+          <button className="btn big dark-outline" onClick={onAgain}>
+            <RotateCcw size={20} /> {t('again')}
+          </button>
+          <button className="btn big dark-outline" onClick={onSong}>
+            {t('toSong')}
+          </button>
+          <button className="btn primary big" onClick={onNext}>
+            {t('next')} <Play size={20} />
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function modeDesc(mode: PracticeMode, free: boolean, t: T): string {
+  if (mode === 'listen') return t('descListen');
+  if (mode === 'play') return free ? t('descPlayFree') : t('descPlay');
+  return free ? t('descLearnFree') : t('descLearn');
+}
+
+/** End of "Luisteren": nothing was played by the user, so no score; invite them to learn it. */
+function ListenResults({ t, onLearn, onAgain, onSong }: { t: T; onLearn: () => void; onAgain: () => void; onSong: () => void }) {
+  return (
+    <Modal dark labelledBy="res-title">
+      <div className="results free-results listen-end">
+        <div className="free-badge" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="72" height="72">
+            <circle cx="32" cy="32" r="30" fill="rgba(227,168,33,0.16)" />
+            <path d="M18 36v-4a14 14 0 0 1 28 0v4" fill="none" stroke="#E3A821" strokeWidth="4" strokeLinecap="round" />
+            <rect x="14" y="34" width="9" height="13" rx="3" fill="#E3A821" />
+            <rect x="41" y="34" width="9" height="13" rx="3" fill="#E3A821" />
+          </svg>
+        </div>
+        <h2 id="res-title">{t('listenDone')}</h2>
+        <p className="small muted-dark free-note">{t('listenBody')}</p>
+        <div className="row wrap res-actions">
+          <button className="btn big dark-outline" onClick={onAgain}>
+            <RotateCcw size={20} /> {t('listenAgain')}
+          </button>
+          <button className="btn big dark-outline" onClick={onSong}>
+            {t('toSong')}
+          </button>
+          <button className="btn primary big" onClick={onLearn}>
+            {t('listenLearn')} <Play size={20} />
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** End of a run without listening: no stars or accuracy, just the practice time. */
+function FreeResults({ seconds, t, onAgain, onNext, onSong }: { seconds: number; t: T; onAgain: () => void; onNext: () => void; onSong: () => void }) {
+  return (
+    <Modal dark labelledBy="res-title">
+      <div className="results free-results">
+        <div className="free-badge" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="72" height="72">
+            <circle cx="32" cy="32" r="30" fill="rgba(46,212,122,0.16)" />
+            <path d="M20 33l8 8 17-18" fill="none" stroke="#2ED47A" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+        <h2 id="res-title">{t('freeDone')}</h2>
+        <p className="free-time">{t('freeTime', { t: formatDuration(seconds) })}</p>
+        <p className="small muted-dark free-note">{t('freeNoStars')}</p>
         <div className="row wrap res-actions">
           <button className="btn big dark-outline" onClick={onAgain}>
             <RotateCcw size={20} /> {t('again')}

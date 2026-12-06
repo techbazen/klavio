@@ -446,3 +446,21 @@ textarea.input.ar-abc-text { min-height: 270px; font-size: 16px; line-height: 1.
 
 /* Touch targets: small buttons stay 48px tall inside these screens */
 .ar-page .btn.sm { min-height: 48px; }
+
+/* ---------------------------------------------------------------- start: where to find songs */
+.ar-find { margin-top: 28px; padding: 22px 24px; }
+.ar-find h2 { font-size: 20px; margin: 0; }
+.ar-find-lead { margin: 6px 0 14px; line-height: 1.45; }
+.ar-find-search { display: flex; gap: 10px; flex-wrap: wrap; }
+.ar-find-search .input { flex: 1 1 260px; min-height: 52px; font-size: 16px; }
+.ar-find-search .btn { min-height: 52px; }
+.ar-find-steps { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.ar-find-steps li { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 16px; background: var(--bg-2); }
+.ar-find-num {
+  position: absolute; top: 12px; right: 14px; font-size: 13px; font-weight: 700; color: var(--ink-3);
+}
+.ar-find-ico { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); color: var(--felt); }
+.ar-find-text { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.45; }
+.ar-find-text strong { font-size: 15px; }
+.ar-find-tip { margin: 14px 0 0; }
+@media (max-width: 900px) { .ar-find-steps { grid-template-columns: minmax(0, 1fr); } }

@@ -1,6 +1,7 @@
 import { FileMusic, FileText, Keyboard, Lightbulb, Mic, Music, ShieldCheck, Upload } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Tr } from './strings';
+import { FindSongs } from './FindSongs';
 
 type Method = 'midi' | 'xml' | 'abc' | 'record';
 
@@ -54,6 +55,8 @@ export function AddStart({ t, dragging, onPickAny, onMethod }: Props) {
           <p className="muted small">{t('dropFormats')}</p>
         </div>
       </div>
+
+      <FindSongs t={t} />
 
       <h2 className="ar-methods-title">{t('methodsTitle')}</h2>
       <div className="ar-methods">

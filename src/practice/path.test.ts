@@ -56,14 +56,14 @@ describe('buildLearningPath', () => {
       range: { startBeat: 0, endBeat: 8 },
     });
     expect(path[1].title).toBe('Deel 1 · Linkerhand · Leren');
-    expect(path[3].title).toBe('Deel 1 · Beide handen · Spelen');
+    expect(path[3].title).toBe('Deel 1 · Beide handen · Meespelen');
     expect(path[4].title).toBe('Deel 2 · Rechterhand · Leren');
     expect(path[4].range).toEqual({ startBeat: 8, endBeat: 16 });
     expect(path.at(-1)).toMatchObject({
       key: 'all:both:play',
       sectionId: null,
-      title: 'Heel nummer · Beide handen · Spelen',
-      titleEn: 'Whole song · Both hands · Play',
+      title: 'Heel nummer · Beide handen · Meespelen',
+      titleEn: 'Whole song · Both hands · Play along',
       range: { startBeat: 0, endBeat: 20 },
     });
     // keys are unique and follow the documented format

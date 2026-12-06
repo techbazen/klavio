@@ -75,7 +75,7 @@ export default function Settings() {
     requestAnimationFrame(() => paneRef.current?.focus({ preventScroll: true }));
   };
 
-  const modeSub: Record<typeof s.inputMode, string> = { midi: t('subMidi'), mic: t('subMic'), touch: t('subTouch'), auto: t('subAuto') };
+  const modeSub: Record<typeof s.inputMode, string> = { midi: t('subMidi'), mic: t('subMic'), touch: t('subTouch'), free: t('subFree'), auto: t('subAuto') };
   const syncSub =
     sync.state === 'synced'
       ? t('subSynced')

@@ -957,7 +957,10 @@ export class KlavioAudio implements KlavioAudioEngine {
     const now = ctx.currentTime;
     const only = opts.midis ? new Set(opts.midis) : null;
     for (const v of [...this.tracker.all()]) {
-      if (v.start >= from && v.start > now && (!only || only.has(v.midi))) this.fadeVoice(v, now, PANIC_FADE_SEC);
+      // A withdrawn note can have just started: the audio clock runs a few ms ahead of the
+      // practice clock. It is re-emitted with its new time, so it must stop here too, or it
+      // sounds twice.
+      if (v.start >= from && (!only || only.has(v.midi))) this.fadeVoice(v, now, PANIC_FADE_SEC);
     }
     if (opts.clicks) {
       const keep: PendingClick[] = [];

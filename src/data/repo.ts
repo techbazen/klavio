@@ -293,7 +293,7 @@ const ENUMS: Partial<Record<keyof AppSettings, readonly string[]>> = {
   language: ['nl', 'en'],
   noteNames: ['none', 'letters', 'solfege'],
   defaultView: ['waterfall', 'staff', 'split'],
-  inputMode: ['auto', 'midi', 'mic', 'touch'],
+  inputMode: ['auto', 'midi', 'mic', 'touch', 'free'],
 };
 
 /** Keys that must never be copied with plain assignment (prototype pollution). */

@@ -13,6 +13,7 @@ import { AutoKeyboard, type KeyRange } from '../settings/MiniKeyboard';
 import { litMap } from '../settings/NoteReadout';
 import { StatusDot } from '../settings/ui';
 import { OB } from './strings';
+import { FreePanel } from '../settings/sections/FreePanel';
 
 const ALL_CS = [24, 36, 48, 60, 72, 84, 96, 108];
 const TEST_RANGE: KeyRange = { low: 48, high: 72 };
@@ -243,7 +244,7 @@ export function InputStep({
         <p className="ob-sub">{t('inputSub')}</p>
       </header>
       <InputModeCards value={mode} onChange={onMode} compact={mode !== null} />
-      {mode ? <ConnectTest key={mode} mode={mode} done={done} onDone={onDone} /> : <p className="small muted ob-later">{t('testLater')}</p>}
+      {mode === 'free' ? <FreePanel /> : mode ? <ConnectTest key={mode} mode={mode} done={done} onDone={onDone} /> : <p className="small muted ob-later">{t('testLater')}</p>}
     </div>
   );
 }

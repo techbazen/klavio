@@ -17,6 +17,7 @@ export const S = {
     subMidi: 'Digitale piano (MIDI)',
     subMic: 'Akoestische piano (microfoon)',
     subTouch: 'Schermtoetsenbord',
+    subFree: 'Echte piano, zonder meeluisteren',
     subAuto: 'Automatisch',
     subGoal: '{n} minuten per dag',
     subLocal: 'Alleen op dit apparaat',
@@ -29,7 +30,7 @@ export const S = {
 
     // input section
     inTitle: 'Piano verbinden',
-    inSub: 'Kies hoe je speelt. Klavio luistert mee en geeft je direct feedback.',
+    inSub: 'Kies hoe je speelt. Met een digitale piano of de microfoon luistert Klavio mee en krijg je direct feedback.',
     inHow: 'Hoe speel je?',
     inAutoHint: 'Klavio kiest nu zelf: een aangesloten digitale piano, anders het schermtoetsenbord.',
     // midi
@@ -302,6 +303,7 @@ export const S = {
     subMidi: 'Digital piano (MIDI)',
     subMic: 'Acoustic piano (microphone)',
     subTouch: 'On-screen keyboard',
+    subFree: 'Real piano, without listening',
     subAuto: 'Automatic',
     subGoal: '{n} minutes a day',
     subLocal: 'Only on this device',
@@ -312,7 +314,7 @@ export const S = {
     subVersion: 'Version {v}',
     subVolume: 'Volume {n}%',
     inTitle: 'Connect piano',
-    inSub: 'Choose how you play. Klavio listens along and gives instant feedback.',
+    inSub: 'Choose how you play. With a digital piano or the microphone Klavio listens and gives instant feedback.',
     inHow: 'How do you play?',
     inAutoHint: 'Klavio decides for now: a connected digital piano, otherwise the on-screen keyboard.',
     midiTitle: 'Digital piano',
@@ -564,6 +566,8 @@ export const MODE_STR = {
     micDesc: 'Klavio luistert mee via de microfoon van je tablet.',
     touch: 'Schermtoetsenbord',
     touchDesc: 'Speel op het scherm. Fijn om te proberen of onderweg.',
+    free: 'Echte piano, zonder meeluisteren',
+    freeDesc: 'Gewoon oefenen op je eigen piano. Klavio laat de noten zien. Tik op het scherm of druk op een pedaal voor de volgende noot. Zonder score.',
     selected: 'Gekozen',
   },
   en: {
@@ -574,6 +578,8 @@ export const MODE_STR = {
     micDesc: 'Klavio listens through your tablet’s microphone.',
     touch: 'On-screen keyboard',
     touchDesc: 'Play on the screen. Nice for trying out or on the go.',
+    free: 'Real piano, without listening',
+    freeDesc: 'Just practise on your own piano. Klavio shows the notes. Tap the screen or press a pedal for the next note. No score.',
     selected: 'Selected',
   },
 };

@@ -248,7 +248,7 @@ async function spyAudio(page) {
     };
     wrap('schedulePerf', (midi, vel, dur, at) => window.__audioSpy.notes.push({ midi, dur, at, t: performance.now() / 1000 }));
     wrap('clickPerf', (accent, at) => window.__audioSpy.clicks.push({ accent, at, t: performance.now() / 1000 }));
-    wrap('cancelScheduledPerf', (from, o) => window.__audioSpy.cancels.push({ from, midis: o?.midis ? [...o.midis] : null, clicks: !!o?.clicks }));
+    wrap('cancelScheduledPerf', (from, o) => window.__audioSpy.cancels.push({ from, midis: o?.midis ? [...o.midis] : null, clicks: !!o?.clicks, t: performance.now() / 1000 }));
     wrap('allNotesOff', () => window.__audioSpy.offs++);
     wrap('sfx', (k) => window.__audioSpy.sfx.push(k));
   });
@@ -345,9 +345,10 @@ async function phasePlay(browser) {
     const id = 'builtin-ode-an-die-freude';
     await openPlayer(page, id, { mode: 'play', hands: 'both', speed: 1, loop: null, autoplayOtherHand: false });
     await tapStart(page);
-    const b = await bot(page, { maxMs: 150000, offsetMs: 150 });
+    // 120 ms late: clearly outside "perfect", safely inside "good" despite timer jitter
+    const b = await bot(page, { maxMs: 150000, offsetMs: 120 });
     const sum = await page.evaluate(() => window.__klavio.player?.engine.summary());
-    check(`play +150ms late Ode`, b.ok && sum.perfect === 0 && sum.good === sum.notesTotal && sum.stars === 1, `acc ${sum?.accuracy?.toFixed(3)} stars ${sum?.stars} perfect ${sum?.perfect} good ${sum?.good} missed ${sum?.missed}`);
+    check(`play +120ms late Ode`, b.ok && sum.perfect === 0 && sum.good === sum.notesTotal && sum.stars === 1, `acc ${sum?.accuracy?.toFixed(3)} stars ${sum?.stars} perfect ${sum?.perfect} good ${sum?.good} missed ${sum?.missed}`);
     await closeResultsToHome(page);
   }
   // right hand only with the app playing the left hand
@@ -471,7 +472,8 @@ async function phaseTempo(browser) {
     const eff = [];
     for (const n of spy.notes) eff.push({ ...n, live: true });
     for (const c of spy.cancels) {
-      for (const n of eff) if (n.live && n.at >= c.from - 1e-6 && n.t <= c.t0 + 1e9 && (!c.midis || c.midis.includes(n.midi)) && n.t < (c.tCancel ?? Infinity)) n.live = n.at < c.from;
+      // withdrawn: scheduled before this cancel, for a time after its "from", same key
+      for (const n of eff) if (n.live && n.t <= c.t && n.at >= c.from - 1e-6 && (!c.midis || c.midis.includes(n.midi))) n.live = false;
     }
     const a = window.__klavio.player.audio;
     const voices = a.tracker ? [...a.tracker.all()].length : -1;
@@ -512,7 +514,7 @@ async function phaseTransport(browser) {
   // switch hands, mode and view while paused
   const sheet = page.locator('.pause-sheet');
   await sheet.getByRole('button', { name: /^rechts$/i }).tap().catch(() => undefined);
-  await sheet.getByRole('button', { name: /^oefenen$/i }).tap().catch(() => undefined);
+  await sheet.getByRole('button', { name: /^meespelen$/i }).tap().catch(() => undefined);
   await sheet.getByRole('button', { name: /notenbalk/i }).tap().catch(() => undefined);
   await page.waitForTimeout(300);
   st = await page.evaluate(() => {

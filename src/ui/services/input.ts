@@ -82,7 +82,7 @@ class InputService {
     this.soundForMidi = settings.midiOutputEcho;
     if (!this.keyboard) this.keyboard = attachComputerKeyboard(this.hub);
     const run = async () => {
-      if (settings.inputMode !== 'touch' && settings.inputMode !== 'mic') await this.startMidi(settings.midiInputId);
+      if (settings.inputMode === 'auto' || settings.inputMode === 'midi') await this.startMidi(settings.midiInputId);
       else this.stopMidi();
       if (settings.inputMode === 'mic') await this.startMic(settings.micSensitivity);
       else this.stopMic();
