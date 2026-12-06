@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { midiToName } from '../core/music';
 import { PitchDetector, inharmonicityFor, partialFrequency, velocityFromDb, type DetectorEvent, type PitchDetectorOptions } from './pitchDetect';
 import { addNoise, addPianoNote, feed, synthPianoNote } from './testSignals';
+import { renderClick, renderSfx } from '../audio/synth';
 
 const SR = 48000;
 
@@ -309,5 +310,175 @@ describe('streaming behaviour', () => {
     const elapsed = performance.now() - t0;
     // 3 s of audio; generous bound for slow CI machines.
     expect(elapsed).toBeLessThan(1500);
+  });
+});
+
+describe('review: playback guards for repeated app notes', () => {
+  /** Feed the signal; call setPlaybackGuard(at the given feed time) like the player does when it schedules. */
+  function runWithGuards(sig: Float32Array, expected: number[], guards: { callAt: number; midi: number; until: number; from?: number }[]) {
+    const d = new PitchDetector({ sampleRate: SR });
+    d.setExpected(expected);
+    const ev: DetectorEvent[] = [];
+    let gi = 0;
+    for (let i = 0; i < sig.length; i += 512) {
+      const t = ((i + 512) * 1000) / SR;
+      while (gi < guards.length && t >= guards[gi].callAt) {
+        const g = guards[gi++];
+        d.setPlaybackGuard([g.midi], g.until, g.from);
+      }
+      ev.push(...d.push(sig.subarray(i, i + 512), t));
+    }
+    return ev;
+  }
+
+  it('does not report the second and third app strike of the same key as user input', () => {
+    // The app plays E4 three times (released after 0.4 s each); the guard is set ~100 ms ahead.
+    const sig = render(
+      [
+        { midi: 64, at: 0.3, holdSec: 0.4 },
+        { midi: 64, at: 0.9, holdSec: 0.4 },
+        { midi: 64, at: 1.5, holdSec: 0.4 },
+      ],
+      2.4,
+    );
+    const ev = runWithGuards(sig, [64], [
+      { callAt: 200, midi: 64, until: 850 },
+      { callAt: 800, midi: 64, until: 1450 },
+      { callAt: 1400, midi: 64, until: 2050 },
+    ]);
+    expect(names(ev)).toEqual([]);
+  });
+
+  it('still reports a strong user strike between two guarded app notes of the same key', () => {
+    const sig = render(
+      [
+        { midi: 64, at: 0.3, amplitude: 0.05, holdSec: 0.3 },
+        { midi: 64, at: 1.0, amplitude: 0.2 },
+        { midi: 64, at: 1.8, amplitude: 0.05, holdSec: 0.3 },
+      ],
+      2.6,
+    );
+    const ev = runWithGuards(sig, [64], [
+      { callAt: 200, midi: 64, until: 650, from: 300 },
+      { callAt: 1700, midi: 64, until: 2150, from: 1800 },
+    ]);
+    const on = ons(ev);
+    expect(on.map((e) => e.midi)).toEqual([64]);
+    expect(Math.abs(on[0].timeMs - 1000)).toBeLessThan(40);
+  });
+});
+
+describe('review: reset()', () => {
+  it('forgets the previous analysis completely', () => {
+    const d = new PitchDetector({ sampleRate: SR });
+    d.setExpected([60]);
+    feed<DetectorEvent>((b, t) => d.push(b, t), render([{ midi: 60, at: 0.1 }], 0.5), SR);
+    expect(d.inspect(60)?.verdict).toBe('report');
+    d.reset();
+    expect(d.inspect(60)).toBeNull();
+    expect(d.lastFrame).toEqual([]);
+    expect(d.activeNotes).toEqual([]);
+    // Same result as a fresh detector for the same input.
+    const fresh = new PitchDetector({ sampleRate: SR });
+    fresh.setExpected([60]);
+    const sig = render([{ midi: 60, at: 0.3 }], 1.0);
+    const a = feed<DetectorEvent>((b, t) => d.push(b, t), sig, SR, 512, 0);
+    const b = feed<DetectorEvent>((x, t) => fresh.push(x, t), sig, SR, 512, 0);
+    expect(a.map((e) => [e.type, e.midi, Math.round(e.timeMs)])).toEqual(b.map((e) => [e.type, e.midi, Math.round(e.timeMs)]));
+  });
+});
+
+describe('review: repeated notes', () => {
+  it('detects every strike of a repeated note (8th notes at 120 bpm, varying touch), C3..C6', () => {
+    const failures: string[] = [];
+    for (const m of [48, 60, 72, 84]) {
+      const gap = 0.25;
+      // Released shortly before the next strike; loudness varies by -2..+2 dB.
+      const strikes = Array.from({ length: 6 }, (_, i) => ({
+        midi: m,
+        at: 0.3 + i * gap,
+        holdSec: gap * 0.8,
+        amplitude: 0.15 * Math.pow(10, (((i * 7) % 5) - 2) / 20),
+      }));
+      const on = ons(run(render(strikes, 0.3 + 6 * gap + 0.5), [m]));
+      const times = on.filter((e) => e.midi === m).map((e) => e.timeMs);
+      strikes.forEach((s, i) => {
+        if (!times.some((t) => Math.abs(t - s.at * 1000) < 40)) failures.push(`${midiToName(m)} strike ${i + 1} missed`);
+      });
+      if (times.length > strikes.length) failures.push(`${midiToName(m)} reported ${times.length} times`);
+      const extra = on.filter((e) => e.midi !== m);
+      if (extra.length) failures.push(`${midiToName(m)} extras ${names(extra)}`);
+    }
+    expect(failures).toEqual([]);
+  });
+});
+
+describe('review: short app sounds (metronome clicks, UI taps)', () => {
+  function withClicks(base: Float32Array, times: number[], accent: boolean, gain: number): Float32Array {
+    const c = renderClick(SR, accent);
+    for (const t of times) {
+      const at = Math.round(t * SR);
+      for (let i = 0; i < c.length && at + i < base.length; i++) base[at + i] += c[i] * gain;
+    }
+    return base;
+  }
+
+  it('does not report metronome clicks as notes (they are pitched near E6 / A#6)', () => {
+    const failures: string[] = [];
+    const times = Array.from({ length: 8 }, (_, k) => 0.3 + k * 0.45);
+    for (const accent of [false, true]) {
+      for (const gain of [0.1, 0.3, 0.8]) {
+        const sig = withClicks(addNoise(new Float32Array(SR * 4), -66, 2), times, accent, gain);
+        for (const exp of [[], [60, 64, 67], [88, 94], [82, 90]]) {
+          const on = ons(run(sig, exp));
+          if (on.length) failures.push(`${accent ? 'accent' : 'normal'} x${gain} expect[${exp.map(midiToName)}]: ${names(on)}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it('does not report the UI tap sound as a note', () => {
+    const tap = renderSfx('tap', SR);
+    const sig = addNoise(new Float32Array(SR * 2), -66, 4);
+    for (const t of [0.3, 0.9, 1.4]) sig.set(tap.map((v, i) => v * 0.5 + sig[Math.round(t * SR) + i]), Math.round(t * SR));
+    expect(names(run(sig, []))).toEqual([]);
+    expect(names(run(sig, [91, 92]))).toEqual([]);
+  });
+
+  it('still detects treble notes played together with the click, and staccato treble notes', () => {
+    // E6 struck on the beat together with the click.
+    const sig = withClicks(render([{ midi: 88, at: 0.3 }], 1.2), [0.3], false, 0.3);
+    const on = ons(run(sig, [88]));
+    expect(on.map((e) => e.midi)).toEqual([88]);
+    expect(Math.abs(on[0].timeMs - 300)).toBeLessThan(40);
+    // Short (staccato) notes in the treble: key held 80 ms.
+    for (const m of [76, 84, 88, 96]) {
+      const st = ons(run(render([{ midi: m, at: 0.3, holdSec: 0.08 }], 1.0), [m]));
+      expect(st.map((e) => e.midi), midiToName(m)).toEqual([m]);
+    }
+  });
+
+  it('still detects top-octave notes whose loud prompt sound collapses into a weak aftersound', () => {
+    // Top-octave strings: a loud "prompt" sound that is gone within ~40 ms, then an aftersound
+    // 20 dB lower (the real F#7/A7 samples look like this). A single "has it died away?" look
+    // ~60 ms after the onset mistakes that for a click.
+    const failures: string[] = [];
+    for (const m of [96, 99, 102, 105]) {
+      const f = 440 * Math.pow(2, (m - 69) / 12);
+      for (const after of [0.1, 0.16]) {
+        const buf = new Float32Array(SR);
+        const start = Math.round(0.3 * SR);
+        for (let i = start; i < buf.length; i++) {
+          const t = (i - start) / SR;
+          const env = Math.min(1, t / 0.002) * (Math.exp(-t / 0.012) + after * Math.exp(-t / 0.8));
+          buf[i] = 0.05 * env * (Math.sin(2 * Math.PI * f * t) + (2 * f < SR / 2 ? 0.4 * Math.sin(2 * Math.PI * 2 * f * t + 1) : 0));
+        }
+        const on = ons(run(addNoise(buf, -66, m), [m]));
+        const ok = on.length === 1 && on[0].midi === m && Math.abs(on[0].timeMs - 300) < 40;
+        if (!ok) failures.push(`${midiToName(m)} aftersound ${after}: ${on.map((e) => `${midiToName(e.midi)}@${e.timeMs.toFixed(0)}`).join(' ')}`);
+      }
+    }
+    expect(failures).toEqual([]);
   });
 });

@@ -77,8 +77,10 @@ export function levelFromDb(db: number): number {
  *
  * Each block arrives on the main thread some (variable) time after its last sample was captured.
  * The smallest observed (arrival - frame time) is the best estimate of the clock offset; it may
- * rise slowly (clock drift) and is re-anchored after a discontinuity (context suspended/resumed,
- * long main-thread stall), detected as an offset jump of more than `resetMs`.
+ * rise slowly (clock drift). A discontinuity (context suspended and resumed, long main-thread
+ * stall) moves the true offset up: a jump of more than `resetMs` re-anchors at once, and a smaller
+ * step is detected when every block of a `windowMs` window arrived more than `stepMs` later than
+ * the current estimate (ordinary main-thread jitter leaves at least a few prompt blocks).
  */
 export class BlockClock {
   readonly sampleRate: number;
@@ -86,23 +88,40 @@ export class BlockClock {
   private lastArrival = Number.NaN;
   private readonly risePerMs: number;
   private readonly resetMs: number;
+  private readonly windowMs: number;
+  private readonly stepMs: number;
+  private winStart = Number.NaN;
+  private winMin = Infinity;
+  private winCount = 0;
 
-  constructor(sampleRate: number, opts: { driftMsPerSec?: number; resetMs?: number } = {}) {
+  constructor(sampleRate: number, opts: { driftMsPerSec?: number; resetMs?: number; windowMs?: number; stepMs?: number } = {}) {
     if (!(sampleRate > 0)) throw new RangeError('BlockClock: sampleRate must be positive');
     this.sampleRate = sampleRate;
     this.risePerMs = (opts.driftMsPerSec ?? 2) / 1000;
     this.resetMs = opts.resetMs ?? 1000;
+    this.windowMs = opts.windowMs ?? 1000;
+    this.stepMs = opts.stepMs ?? 40;
   }
 
   /** performance.now() time (ms) of the sample just after `endFrame`, given the block's arrival time. */
   map(endFrame: number, arrivalMs: number): number {
     const frameMs = (endFrame * 1000) / this.sampleRate;
     const o = arrivalMs - frameMs;
-    if (!Number.isFinite(this.offset) || o < this.offset || o - this.offset > this.resetMs) {
+    if (!Number.isFinite(this.offset) || o - this.offset > this.resetMs) {
       this.offset = o;
+      this.startWindow(arrivalMs);
     } else {
       const dt = Number.isFinite(this.lastArrival) ? Math.max(0, arrivalMs - this.lastArrival) : 0;
       this.offset = Math.min(o, this.offset + dt * this.risePerMs);
+      if (o < this.winMin) this.winMin = o;
+      this.winCount++;
+      if (!Number.isFinite(this.winStart) || arrivalMs < this.winStart) {
+        this.startWindow(arrivalMs);
+      } else if (arrivalMs - this.winStart >= this.windowMs) {
+        // No block of the whole window came close to the estimate: the offset itself moved.
+        if (this.winCount >= 4 && this.winMin - this.offset > this.stepMs) this.offset = this.winMin;
+        this.startWindow(arrivalMs);
+      }
     }
     this.lastArrival = arrivalMs;
     return frameMs + this.offset;
@@ -111,6 +130,15 @@ export class BlockClock {
   reset(): void {
     this.offset = Number.NaN;
     this.lastArrival = Number.NaN;
+    this.winStart = Number.NaN;
+    this.winMin = Infinity;
+    this.winCount = 0;
+  }
+
+  private startWindow(arrivalMs: number): void {
+    this.winStart = arrivalMs;
+    this.winMin = Infinity;
+    this.winCount = 0;
   }
 }
 
@@ -193,7 +221,24 @@ export interface MicOptions {
   now?: () => number;
   /** Secure-context check. Default: window.isSecureContext (true outside a browser). */
   isSecureContext?: () => boolean;
+  /**
+   * How long start() waits for a suspended AudioContext to resume (ms). Chrome keeps resume()
+   * pending until a user gesture; after this time the capture is set up anyway and starts
+   * delivering audio as soon as the context runs. Default 2000.
+   */
+  resumeTimeoutMs?: number;
 }
+
+/** A recent setPlaybackGuard() call, re-applied when the capture (and its detector) restarts. */
+interface GuardCall {
+  midis: number[];
+  untilMs: number;
+  fromMs: number;
+}
+
+/** Guard calls are remembered this long after their end (for a restart of the capture). */
+const GUARD_MEMORY_MS = 2000;
+const GUARD_MEMORY_MAX = 256;
 
 /**
  * The microphone note verifier (MicVerifier). Typical use:
@@ -216,7 +261,7 @@ export class MicVerifierImpl implements MicVerifier {
   private sensitivity: number;
   private expected: number[] = [];
   private ignoreUntilMs = -Infinity;
-  private guard: { midis: number[]; untilMs: number; fromMs?: number } | null = null;
+  private guards: GuardCall[] = [];
   private detector: PitchDetector | null = null;
   private clock: BlockClock | null = null;
   private stream: MediaStream | null = null;
@@ -224,8 +269,9 @@ export class MicVerifierImpl implements MicVerifier {
   private ownCtx = false;
   private nodes: AudioNode[] = [];
   private workletNode: AudioWorkletNode | null = null;
+  /** Removes the AudioContext statechange listener of the running capture. */
+  private unlistenCtx: (() => void) | null = null;
   private inputLatencyMs = 0;
-  private frames = 0;
   private seq = 0;
   private starting: Promise<void> | null = null;
   /** Notes this verifier reported 'on' and not yet 'off' (released on stop). */
@@ -330,18 +376,24 @@ export class MicVerifierImpl implements MicVerifier {
   }
 
   /**
-   * Notes the app itself plays through the speaker between fromMs (default now) and untilMs:
-   * they are only reported when a clearly stronger, separate strike is heard.
+   * Notes the app itself plays through the speaker between fromMs (default: now) and untilMs:
+   * they are only reported when a clearly stronger, separate strike is heard. Call once per app
+   * note (each call is one attack); pass `fromMs` = the time the note is heard when known.
    */
   setPlaybackGuard(midis: Iterable<number>, untilMs: number, fromMs?: number): void {
     const list = [...midis].filter((m) => Number.isInteger(m));
-    if (!Number.isFinite(untilMs)) return;
-    this.guard = { midis: list, untilMs, fromMs };
-    this.detector?.setPlaybackGuard(list, untilMs, fromMs);
+    if (!Number.isFinite(untilMs) || list.length === 0) return;
+    const now = this.now();
+    // Resolved now, so that re-applying it to a restarted capture keeps its meaning.
+    const from = typeof fromMs === 'number' && Number.isFinite(fromMs) ? fromMs : now;
+    this.guards = this.guards.filter((g) => g.untilMs + GUARD_MEMORY_MS >= now);
+    this.guards.push({ midis: list, untilMs, fromMs: from });
+    if (this.guards.length > GUARD_MEMORY_MAX) this.guards.splice(0, this.guards.length - GUARD_MEMORY_MAX);
+    this.detector?.setPlaybackGuard(list, untilMs, from);
   }
 
   clearPlaybackGuard(): void {
-    this.guard = null;
+    this.guards = [];
     this.detector?.clearPlaybackGuard();
   }
 
@@ -385,7 +437,7 @@ export class MicVerifierImpl implements MicVerifier {
     });
     d.setExpected(this.expected);
     if (Number.isFinite(this.ignoreUntilMs)) d.setIgnoreUntil(this.ignoreUntilMs);
-    if (this.guard) d.setPlaybackGuard(this.guard.midis, this.guard.untilMs, this.guard.fromMs);
+    for (const g of this.guards) d.setPlaybackGuard(g.midis, g.untilMs, g.fromMs);
     return d;
   }
 
@@ -443,22 +495,25 @@ export class MicVerifierImpl implements MicVerifier {
       return;
     }
 
+    // The capture graph is built in locals and only published when this attempt is still the
+    // current one: an attempt abandoned by stop() (and possibly followed by a newer start()) must
+    // never disconnect or replace the nodes, detector or clock of the newer capture.
+    const nodes: AudioNode[] = [];
+    let worklet: AudioWorkletNode | null = null;
     try {
-      if (ctx.state === 'closed') throw Object.assign(new Error('AudioContext is closed'), { name: 'InvalidStateError' });
-      if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
+      if (ctx.state === 'closed') throw closedError();
+      if (ctx.state !== 'running') await resumeWithTimeout(ctx, this.opts.resumeTimeoutMs ?? 2000);
+      if (seq !== this.seq) throw new StaleStart();
+      // The context may have been closed while we waited (TS narrowed the type before the await).
+      if ((ctx.state as AudioContextState) === 'closed') throw closedError();
       const source = ctx.createMediaStreamSource(stream);
+      nodes.push(source);
       const sink = ctx.createGain();
+      nodes.push(sink);
       sink.gain.value = 0;
       sink.connect(ctx.destination);
-      // Registered right away so an aborted start disconnects them.
-      this.nodes = [source, sink];
       const sr = ctx.sampleRate;
-      this.detector = this.createDetector(sr);
-      this.clock = new BlockClock(sr);
-      this.frames = 0;
-      this.inputLatencyMs = trackLatencyMs(stream);
 
-      let worklet: AudioWorkletNode | null = null;
       if (!this.opts.forceScriptProcessor && typeof AudioWorkletNode !== 'undefined') {
         try {
           await loadWorklet(ctx);
@@ -475,11 +530,9 @@ export class MicVerifierImpl implements MicVerifier {
           worklet = null;
         }
       }
-      if (seq !== this.seq) {
-        worklet?.port.postMessage('stop');
-        throw new StaleStart();
-      }
+      if (seq !== this.seq) throw new StaleStart();
 
+      let capture: AudioNode;
       if (worklet) {
         const node = worklet;
         node.port.onmessage = (ev: MessageEvent) => {
@@ -488,24 +541,34 @@ export class MicVerifierImpl implements MicVerifier {
           if (!data || !(data.samples instanceof Float32Array) || !Number.isFinite(data.endFrame)) return;
           this.onCapturedBlock(data.samples, data.endFrame as number, sr);
         };
-        source.connect(node);
-        node.connect(sink);
-        this.workletNode = node;
-        this.nodes = [source, node, sink];
+        capture = node;
       } else {
         const proc = ctx.createScriptProcessor(SCRIPT_PROCESSOR_BLOCK, 1, 1);
+        let frames = 0;
         proc.onaudioprocess = (ev: AudioProcessingEvent) => {
           if (!this.nodes.includes(proc)) return;
           const data = ev.inputBuffer.getChannelData(0);
-          this.frames += data.length;
+          frames += data.length;
           // Copy: the browser reuses the buffer.
-          this.onCapturedBlock(new Float32Array(data), this.frames, sr);
+          this.onCapturedBlock(new Float32Array(data), frames, sr);
         };
-        source.connect(proc);
-        proc.connect(sink);
-        this.nodes = [source, proc, sink];
+        capture = proc;
       }
+      nodes.splice(1, 0, capture); // [source, capture, sink]
+      source.connect(capture);
+      capture.connect(sink);
 
+      // ---- publish (synchronous from here on: nothing can interleave)
+      this.nodes = nodes;
+      this.workletNode = worklet;
+      this.detector = this.createDetector(sr);
+      const clock = new BlockClock(sr);
+      this.clock = clock;
+      this.inputLatencyMs = trackLatencyMs(stream);
+      this.unlistenCtx = listenStateChange(ctx, () => {
+        // Suspend/resume (audio focus loss, app switch) breaks the frame -> time mapping.
+        if (this.clock === clock) clock.reset();
+      });
       for (const track of stream.getAudioTracks()) {
         track.onended = () => {
           if (this.stream !== stream) return;
@@ -520,11 +583,10 @@ export class MicVerifierImpl implements MicVerifier {
       this.setState('running', null);
     } catch (e) {
       const stale = e instanceof StaleStart || seq !== this.seq;
-      this.disconnectNodes();
+      // Only what this attempt built is released; shared state belongs to the current attempt.
+      disconnectAll(nodes, worklet);
       stopStream(stream);
       if (own) void ctx.close().catch(() => undefined);
-      this.detector = null;
-      this.clock = null;
       if (stale) return;
       console.error('[mic] start failed', e);
       const st = micErrorState(e) === 'unsupported' ? 'unsupported' : 'error';
@@ -589,22 +651,7 @@ export class MicVerifierImpl implements MicVerifier {
   }
 
   private disconnectNodes(): void {
-    if (this.workletNode) {
-      try {
-        this.workletNode.port.postMessage('stop');
-        this.workletNode.port.onmessage = null;
-      } catch {
-        /* port closed */
-      }
-    }
-    for (const n of this.nodes) {
-      try {
-        if ('onaudioprocess' in n) (n as ScriptProcessorNode).onaudioprocess = null;
-        n.disconnect();
-      } catch {
-        /* already disconnected */
-      }
-    }
+    disconnectAll(this.nodes, this.workletNode);
     this.nodes = [];
     this.workletNode = null;
   }
@@ -617,6 +664,8 @@ export class MicVerifierImpl implements MicVerifier {
       }
     }
     this.sounding.clear();
+    this.unlistenCtx?.();
+    this.unlistenCtx = null;
     this.disconnectNodes();
     if (this.stream) stopStream(this.stream);
     this.stream = null;
@@ -643,6 +692,71 @@ export class MicVerifierImpl implements MicVerifier {
 }
 
 class StaleStart extends Error {}
+
+function closedError(): Error {
+  return Object.assign(new Error('AudioContext is closed'), { name: 'InvalidStateError' });
+}
+
+/** Stop a capture worklet and disconnect nodes; errors (already disconnected/closed) are ignored. */
+function disconnectAll(nodes: readonly AudioNode[], worklet: AudioWorkletNode | null): void {
+  if (worklet) {
+    try {
+      worklet.port.postMessage('stop');
+      worklet.port.onmessage = null;
+    } catch {
+      /* port closed */
+    }
+  }
+  const all = worklet && !nodes.includes(worklet) ? [...nodes, worklet] : nodes;
+  for (const n of all) {
+    try {
+      if ('onaudioprocess' in n) (n as ScriptProcessorNode).onaudioprocess = null;
+      n.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+  }
+}
+
+/**
+ * Resume a context, but do not wait longer than `ms`: Chrome keeps the promise pending until a
+ * user gesture when the page may not start audio yet.
+ */
+function resumeWithTimeout(ctx: AudioContext, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, Math.max(0, ms));
+    try {
+      Promise.resolve(ctx.resume()).then(finish, finish);
+    } catch {
+      finish();
+    }
+  });
+}
+
+/** Subscribe to an AudioContext's statechange (if it is an EventTarget); returns the unsubscribe. */
+function listenStateChange(ctx: AudioContext, cb: () => void): (() => void) | null {
+  const target = ctx as Partial<EventTarget>;
+  if (typeof target.addEventListener !== 'function' || typeof target.removeEventListener !== 'function') return null;
+  try {
+    target.addEventListener('statechange', cb);
+  } catch {
+    return null;
+  }
+  return () => {
+    try {
+      target.removeEventListener?.('statechange', cb);
+    } catch {
+      /* ignore */
+    }
+  };
+}
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));

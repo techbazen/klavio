@@ -269,3 +269,76 @@ describe('MidiInput', () => {
     spy.mockRestore();
   });
 });
+
+// ------------------------------------------------------------------ review: sustain must never stay stuck
+
+describe('MidiInput sustain bookkeeping', () => {
+  it('releases the sustain pedal when the device holding it is unplugged', async () => {
+    const a = new FakeInput('a', 'A');
+    const { access, midi, hub } = setup([a]);
+    await midi.connect(hub);
+    a.send([0xb0, 64, 127]);
+    expect(hub.sustain).toBe(true);
+    access.unplug(a);
+    expect(hub.sustain).toBe(false);
+  });
+
+  it('releases the sustain pedal on disconnect()', async () => {
+    const a = new FakeInput('a', 'A');
+    const { midi, hub } = setup([a]);
+    await midi.connect(hub);
+    a.send([0xb0, 64, 127]);
+    midi.disconnect();
+    expect(hub.sustain).toBe(false);
+  });
+
+  it('keeps sustain while another device still holds its pedal down', async () => {
+    const a = new FakeInput('a', 'A');
+    const b = new FakeInput('b', 'B');
+    const { access, midi, hub } = setup([a, b]);
+    await midi.connect(hub);
+    a.send([0xb0, 64, 127]);
+    b.send([0xb0, 64, 127]);
+    a.send([0xb0, 64, 0]);
+    expect(hub.sustain).toBe(true); // b's pedal is still down
+    access.unplug(b);
+    expect(hub.sustain).toBe(false);
+  });
+
+  it('switching to another device releases the pedal of the device that is no longer listened to', async () => {
+    const a = new FakeInput('a', 'A');
+    const b = new FakeInput('b', 'B');
+    const { midi, hub } = setup([a, b]);
+    await midi.connect(hub);
+    a.send([0xb0, 64, 127]);
+    midi.selectDevice('b');
+    expect(hub.sustain).toBe(false);
+  });
+
+  it('treats Reset All Controllers (CC121) as pedal up', async () => {
+    expect(parseMidiBytes([0xb0, 121, 0])).toEqual([{ kind: 'sustain', channel: 0, on: false }]);
+    const a = new FakeInput('a', 'A');
+    const { midi, hub } = setup([a]);
+    await midi.connect(hub);
+    a.send([0xb0, 64, 127]);
+    a.send([0xb0, 121, 0]);
+    expect(hub.sustain).toBe(false);
+  });
+});
+
+describe('MidiInput reconnect to another hub', () => {
+  it('releases notes and the pedal on the previous hub', async () => {
+    const a = new FakeInput('a', 'A');
+    const { midi, hub } = setup([a]);
+    await midi.connect(hub);
+    a.send([0x90, 60, 100]);
+    a.send([0xb0, 64, 127]);
+    const hub2 = createInputHub();
+    await midi.connect(hub2);
+    expect(hub.held.size).toBe(0);
+    expect(hub.sustain).toBe(false);
+    a.send([0x90, 62, 100]);
+    expect([...hub2.held]).toEqual([62]);
+    expect(hub.held.size).toBe(0);
+  });
+});

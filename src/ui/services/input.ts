@@ -152,8 +152,13 @@ class InputService {
   }
 
   /** Notes the app plays itself through the speaker: the microphone must not count them. */
-  guardPlayback(midi: number, untilMs: number) {
-    this.mic?.setPlaybackGuard([midi], untilMs);
+  guardPlayback(midi: number, untilMs: number, fromMs?: number) {
+    this.mic?.setPlaybackGuard([midi], untilMs, fromMs);
+  }
+
+  /** The app plays a sound effect (stars, success jingle): the microphone ignores everything briefly. */
+  ignoreMicFor(ms: number) {
+    this.mic?.ignoreUntil(performance.now() + ms);
   }
 
   /** What the practice engine waits for: helps the microphone pick the right note. */

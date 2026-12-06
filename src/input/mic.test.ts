@@ -430,3 +430,146 @@ describe('MicVerifierImpl detection', () => {
     expect(got.map((e) => `${e.type}${e.midi}`)).toContain('on69');
   });
 });
+
+// ------------------------------------------------------------------ review: guards survive a restart
+
+describe('MicVerifierImpl playback guards', () => {
+  it('re-applies every recent app strike (not only the last one) to a new capture', async () => {
+    const { mic, events, clock } = rig();
+    mic.setExpected([60]);
+    // Two app notes on C4 scheduled before the capture (re)starts.
+    mic.setPlaybackGuard([60], 1000 + 700, 1000 + 300);
+    mic.setPlaybackGuard([60], 1000 + 1300, 1000 + 900);
+    await mic.start();
+    const sig = new Float32Array(Math.round(1.6 * 48000));
+    for (const at of [0.3, 0.9]) {
+      const n = synthPianoNote({ midi: 60, sampleRate: 48000, lengthSec: 1.6, startSec: at, amplitude: 0.15, holdSec: 0.35, seed: at * 1000 });
+      for (let i = 0; i < sig.length; i++) sig[i] += n[i];
+    }
+    deliverWorklet(FakeWorkletNode.instances[0], sig, clock, 1000);
+    expect(events.filter((e) => e.type === 'on')).toEqual([]);
+  });
+
+  it('a guard without fromMs starts at the time of the call', async () => {
+    const { mic, events, clock } = rig();
+    mic.setExpected([60]);
+    clock.now = 1250;
+    mic.setPlaybackGuard([60], 1000 + 900); // app note heard at ~1300
+    await mic.start();
+    deliverWorklet(FakeWorkletNode.instances[0], note(60, 0.3, 1.2), clock, 1000);
+    expect(events.filter((e) => e.type === 'on')).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ review: start/stop races and stalls
+
+const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
+describe('MicVerifierImpl start races', () => {
+  it('a stale start that continues late does not tear down the newer capture', async () => {
+    const { mic, ctx, events, clock } = rig({ forceScriptProcessor: true });
+    ctx.state = 'suspended';
+    const resumes: (() => void)[] = [];
+    ctx.resume = () =>
+      new Promise<void>((r) =>
+        resumes.push(() => {
+          ctx.state = 'running';
+          r();
+        }),
+      );
+    mic.setExpected([60]);
+    const p1 = mic.start();
+    await flush();
+    expect(resumes.length).toBe(2); // gesture resume + awaited resume of start #1
+    mic.stop();
+    const p2 = mic.start();
+    await flush();
+    expect(resumes.length).toBe(4);
+    resumes[3](); // start #2 completes first
+    await p2;
+    expect(mic.state).toBe('running');
+    resumes[1](); // then the abandoned start #1 continues
+    await p1;
+    await flush();
+    expect(mic.state).toBe('running');
+    const procs = ctx.nodes.filter((n) => n instanceof FakeScriptProcessor) as FakeScriptProcessor[];
+    expect(procs).toHaveLength(1);
+    const proc = procs[0];
+    const sig = note(60, 0.3);
+    for (let i = 0; i + proc.bufferSize <= sig.length; i += proc.bufferSize) {
+      clock.now = ((i + proc.bufferSize) * 1000) / 48000 + 200;
+      const block = sig.slice(i, i + proc.bufferSize);
+      proc.onaudioprocess?.({ inputBuffer: { getChannelData: () => block } });
+    }
+    expect(events.filter((e) => e.type === 'on').map((e) => e.midi)).toEqual([60]);
+    mic.stop();
+    expect(ctx.nodes.every((n) => n.disconnected)).toBe(true);
+  });
+
+  it('does not hang in "starting" when the context cannot be resumed without a gesture', async () => {
+    const { mic, ctx } = rig({ resumeTimeoutMs: 20 });
+    ctx.state = 'suspended';
+    ctx.resume = () => new Promise<void>(() => undefined); // Chrome: pending until a user gesture
+    await mic.start();
+    expect(mic.state).toBe('running');
+  });
+});
+
+describe('BlockClock discontinuities', () => {
+  const SRATE = 48000;
+  function drive(c: BlockClock, startFrame: number, blocks: number, offsetMs: number, jitter = (i: number) => (i % 3) * 4) {
+    let frame = startFrame;
+    let err = 0;
+    for (let i = 0; i < blocks; i++) {
+      frame += MIC_BLOCK;
+      const trueMs = (frame * 1000) / SRATE + offsetMs;
+      err = c.map(frame, trueMs + jitter(i)) - trueMs;
+    }
+    return { frame, err };
+  }
+
+  it('recovers within about a second from a short (< resetMs) suspension of the audio clock', () => {
+    const c = new BlockClock(SRATE);
+    const a = drive(c, 0, 200, 500);
+    expect(Math.abs(a.err)).toBeLessThan(2);
+    // The context stalled for 300 ms: frames stopped while performance time went on.
+    const b = drive(c, a.frame, 200, 800);
+    expect(Math.abs(b.err)).toBeLessThan(10);
+  });
+
+  it('is not pulled late by a few seconds of moderately delayed blocks', () => {
+    const c = new BlockClock(SRATE);
+    const a = drive(c, 0, 100, 500);
+    // Busy main thread: every block arrives 15..30 ms late for ~3 s.
+    const b = drive(c, a.frame, 300, 500, (i) => 15 + (i % 4) * 5);
+    expect(b.err).toBeLessThan(30 + 1);
+    const c2 = drive(c, b.frame, 1, 500, () => 0);
+    expect(Math.abs(c2.err)).toBeLessThan(2);
+  });
+
+  it('the capture re-anchors its clock when the AudioContext changes state', async () => {
+    const { mic, ctx, events, clock } = rig();
+    const listeners: (() => void)[] = [];
+    Object.assign(ctx, {
+      addEventListener: (t: string, l: () => void) => t === 'statechange' && listeners.push(l),
+      removeEventListener: (_t: string, l: () => void) => {
+        const i = listeners.indexOf(l);
+        if (i >= 0) listeners.splice(i, 1);
+      },
+    });
+    mic.setExpected([67]);
+    await mic.start();
+    expect(listeners).toHaveLength(1);
+    const node = FakeWorkletNode.instances[0];
+    deliverWorklet(node, new Float32Array(48000 * 0.5), clock, 1000);
+    // Suspended for 200 ms and resumed: frame time continues, performance time jumped.
+    listeners[0]();
+    deliverWorklet(node, note(67, 0.3, 1.0), clock, 1200, 24576);
+    const on = events.filter((e) => e.type === 'on');
+    expect(on).toHaveLength(1);
+    // Onset at frame 24576 + 0.3 s -> (512 ms + 300 ms) + 1200 ms offset.
+    expect(Math.abs(on[0].timeMs - (512 + 300 + 1200))).toBeLessThan(30);
+    mic.stop();
+    expect(listeners).toHaveLength(0);
+  });
+});

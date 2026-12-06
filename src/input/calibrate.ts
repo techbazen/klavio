@@ -200,10 +200,12 @@ export function createMicOnsetStream(source: TappableSource, opts: OnsetDetector
 /** What the calibration needs from the audio engine (the AudioEngine satisfies it). */
 export interface CalibrationAudio {
   readonly ctx: { readonly currentTime: number };
-  /** Click at an AudioContext time. */
+  /** Click at an AudioContext time (it reaches the speaker `outputLatency` later). */
   click(accent: boolean, when?: number): void;
   /** Click heard at a performance-time instant (seconds); preferred when available. */
   clickPerf?(accent: boolean, perfSec: number): void;
+  /** Output latency in seconds (AudioEngine.outputLatency); used with click(when). */
+  readonly outputLatency?: number;
   resume?(): Promise<void>;
 }
 
@@ -245,6 +247,11 @@ export interface MeasureLatencyOptions {
   signal?: AbortSignal;
   /** Called after each click time has passed (index, total). */
   onClick?: (index: number, total: number) => void;
+  /**
+   * Longest wait for audio.resume() (ms). Chrome keeps resume() pending until a user gesture;
+   * the measurement then goes on (and fails with 'no-signal' if no click can be played). Default 1500.
+   */
+  resumeTimeoutMs?: number;
 }
 
 export interface LatencyResult {
@@ -303,6 +310,43 @@ export function matchClicks(clicksMs: readonly number[], onsets: readonly Onset[
 const defaultNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
+/** Settle with `p`, or reject with `abortError()` as soon as `signal` aborts. */
+function abortable<T>(p: Promise<T>, signal: AbortSignal | undefined, abortError: () => Error): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Resolve when `p` settles or after `ms`, whichever comes first (never rejects). */
+function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, ms));
+    p.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    );
+  });
+}
+
 /** Deterministic +-15% jitter pattern for click intervals. */
 const JITTER = [0, 0.12, -0.09, 0.15, -0.14, 0.05, -0.04, 0.1, -0.12, 0.08, -0.06, 0.13];
 
@@ -313,7 +357,7 @@ const JITTER = [0, 0.12, -0.09, 0.15, -0.14, 0.05, -0.04, 0.1, -0.12, 0.08, -0.0
  */
 export async function measureLatencyDetailed(o: MeasureLatencyOptions): Promise<LatencyResult> {
   const now = o.now ?? defaultNow;
-  const sleep = o.sleep ?? defaultSleep;
+  const rawSleep = o.sleep ?? defaultSleep;
   const total = Math.max(2, Math.min(32, Math.round(o.clicks ?? 8)));
   const interval = Math.max(200, o.intervalMs ?? 550);
   const leadIn = Math.max(100, o.leadInMs ?? 700);
@@ -325,6 +369,8 @@ export async function measureLatencyDetailed(o: MeasureLatencyOptions): Promise<
   const aborted = () => o.signal?.aborted === true;
   const abortError = () => new CalibrationError('aborted', 'Calibration was cancelled.');
   if (aborted()) throw abortError();
+  // Every wait ends as soon as the caller aborts (the user closes the dialog).
+  const sleep = (ms: number) => abortable(rawSleep(ms), o.signal, abortError);
 
   const onsets: Onset[] = [];
   let stream: OnsetStream;
@@ -336,12 +382,20 @@ export async function measureLatencyDetailed(o: MeasureLatencyOptions): Promise<
   const off = stream.onOnset((x) => onsets.push(x));
   try {
     try {
-      await stream.start();
+      await abortable(stream.start(), o.signal, abortError);
     } catch (e) {
       if (e instanceof CalibrationError) throw e;
       throw new CalibrationError('mic-unavailable', `The microphone could not be started: ${(e as Error)?.message ?? e}`);
     }
-    if (o.audio.resume) await o.audio.resume();
+    if (o.audio.resume) {
+      let resumed: Promise<void>;
+      try {
+        resumed = Promise.resolve(o.audio.resume());
+      } catch (e) {
+        resumed = Promise.reject(e);
+      }
+      await abortable(settleWithin(resumed, o.resumeTimeoutMs ?? 1500), o.signal, abortError);
+    }
     if (aborted()) throw abortError();
 
     // Schedule all clicks up front (sample-accurate in the audio engine).
@@ -351,10 +405,13 @@ export async function measureLatencyDetailed(o: MeasureLatencyOptions): Promise<
       clicks.push(t);
       t += interval * (1 + JITTER[i % JITTER.length]);
     }
+    // Both paths make the click *heard* at time c: clickPerf compensates the output latency
+    // itself; with click(when) the context time is moved earlier by the output latency.
+    const outLatSec = Number.isFinite(o.audio.outputLatency) ? Math.max(0, Math.min(1, o.audio.outputLatency as number)) : 0;
     clicks.forEach((c, i) => {
       const accent = i === 0;
       if (typeof o.audio.clickPerf === 'function') o.audio.clickPerf(accent, c / 1000);
-      else o.audio.click(accent, o.audio.ctx.currentTime + (c - now()) / 1000);
+      else o.audio.click(accent, o.audio.ctx.currentTime + (c - now()) / 1000 - outLatSec);
     });
 
     for (let i = 0; i < total; i++) {

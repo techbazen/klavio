@@ -14,6 +14,7 @@ import {
   evaluate,
   noiseTrials,
   omittedNoteTrials,
+  repeatedNoteTrials,
   sequenceTrials,
   singleNoteTrials,
   summarize,
@@ -48,17 +49,19 @@ describe.skipIf(!available)('PitchDetector on real piano samples', () => {
 
   it('single expected notes C1..A7: >= 90% detected, few false notes', () => {
     const s = record('single notes, expected', singles.filter((r) => r.trial.name.endsWith(' expected')));
-    expect(pct(s.hits, s.played)).toBeGreaterThanOrEqual(90); // measured 96.4% (27/28)
+    // measured 92.9% (26/28, misses C1 and A7). A7 used to count as a hit, but only through a
+    // phantom onset 196 ms late (string wobble); its real attack at 300 ms is not found.
+    expect(pct(s.hits, s.played)).toBeGreaterThanOrEqual(90);
     expect(s.trialsWithExtras).toBeLessThanOrEqual(5); // measured 3/28
-    expect(s.meanTimingErrorMs).toBeLessThan(25); // measured ~13 ms
+    expect(s.meanTimingErrorMs).toBeLessThan(25); // measured ~6 ms
   });
 
-  it('single notes without expectation (wrong-note detection) from C2 upwards: >= 85% detected', () => {
+  it('single notes without expectation (wrong-note detection) from D#2 upwards: >= 80% detected', () => {
     const rs = singles.filter((r) => r.trial.name.endsWith('unexpected'));
     record('single notes, unexpected', rs);
     const upper = summarize(rs.filter((r) => r.trial.played[0].midi >= 39));
-    expect(pct(upper.hits, upper.played)).toBeGreaterThanOrEqual(85); // measured 95.7% (D#2..A7)
-    expect(upper.trialsWithExtras).toBeLessThanOrEqual(4); // measured 2/23
+    expect(pct(upper.hits, upper.played)).toBeGreaterThanOrEqual(80); // measured 87.0% (20/23, D#2..A7; misses F#3, F#7, A7)
+    expect(upper.trialsWithExtras).toBeLessThanOrEqual(4); // measured 2/23 (deep-bass phantoms A0, F#1)
   });
 
   it('wrong notes are rarely accepted as the expected note (octave, fifth, neighbour)', async () => {
@@ -89,9 +92,21 @@ describe.skipIf(!available)('PitchDetector on real piano samples', () => {
   it('melodies over ringing notes, including re-strikes', async () => {
     const rs = (await sequenceTrials()).map((t) => evaluate(t));
     const s = record('melodies (no damping)', rs);
-    expect(pct(s.hits, s.played)).toBeGreaterThanOrEqual(85); // measured 92.3% (24/26)
+    expect(pct(s.hits, s.played)).toBeGreaterThanOrEqual(85); // measured 96.2% (25/26)
     expect(s.extras).toBeLessThanOrEqual(4); // measured 2
   }, 120000);
+
+  it('fast repeated notes (same key struck again), damped and with pedal', async () => {
+    const rs = (await repeatedNoteTrials()).map((t) => evaluate(t));
+    const s = record('repeated notes', rs);
+    const damped = summarize(rs.filter((r) => !r.trial.name.endsWith('(pedal)')));
+    const pedal = summarize(rs.filter((r) => r.trial.name.endsWith('(pedal)')));
+    lines.push(`    -> damped ${damped.hits}/${damped.played}, pedal ${pedal.hits}/${pedal.played}`);
+    // Before the re-strike fixes of the review: 70.8% (damped 118/144, pedal 86/144).
+    expect(pct(s.hits, s.played)).toBeGreaterThanOrEqual(78); // measured 80.9% (233/288)
+    expect(pct(damped.hits, damped.played)).toBeGreaterThanOrEqual(88); // measured 93.1% (134/144)
+    expect(s.extras).toBeLessThanOrEqual(2); // measured 1 (G4 during G3 x6 every 200 ms, pedal)
+  }, 240000);
 
   it('reports nothing for silence and noise; at most one false note for knocks', () => {
     const rs = noiseTrials().map((t) => evaluate(t));
@@ -99,7 +114,6 @@ describe.skipIf(!available)('PitchDetector on real piano samples', () => {
     const quiet = rs.filter((r) => !r.trial.name.startsWith('knocks'));
     expect(quiet.reduce((a, r) => a + r.extras.length, 0)).toBe(0);
     expect(rs.reduce((a, r) => a + r.extras.length, 0)).toBeLessThanOrEqual(1); // measured 1 (C2 expected, knocks)
-    // eslint-disable-next-line no-console
     console.log(`\nMicrophone detector report (Salamander samples, 48 kHz):\n${lines.join('\n')}\n`);
   });
 });

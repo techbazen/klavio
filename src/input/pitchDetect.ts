@@ -12,8 +12,8 @@
  *    decimated copies of the signal (half-band FIR cascade, /2 /4 /8 /16).
  *    Salience S(n) = sum_{h=1..6} w_h * a_h(n).
  *
- * 2. Noise floor. Per note: max(slow-rising background tracker, median salience across all
- *    keys scaled to the note's window, absolute floor).
+ * 2. Noise floor. Per note: max(slow-rising background tracker, 20th percentile of the
+ *    window-normalised saliences of all keys, absolute floor).
  *
  * 3. Explain-away note selection (iterative estimation + spectral smoothness):
  *    candidates are added greedily (largest residual salience first) and every selected note
@@ -28,13 +28,22 @@
  *
  * 4. Decision thresholds: expected notes (we know what to look for) need much less evidence than
  *    unexpected ("wrong") notes, which need high SNR, multiple strong partials, fundamental-region
- *    evidence and dominance over their neighbours.
+ *    evidence and dominance over their neighbours. Every report also needs a harmonic spectrum
+ *    (deep valleys between the partials; stricter for unexpected bass notes), which rejects key
+ *    thumps, knocks and room resonances. An expected note whose partials coincide with those of a
+ *    freshly struck lower note (n-12/-19/-24) needs energy beyond that note's smoothed spectrum;
+ *    if the lower note was not expected, the unexpected-note rules apply (wrong octave).
  *
- * 5. Temporal tracking per note: 'on' needs a salience jump (onset), so ringing notes are not
- *    reported again when the expectation changes; a re-strike of a ringing note is detected from
- *    a renewed jump (or a smaller jump coinciding with a broadband attack). 'off' when the note
- *    decays below 25% of its peak or below the floor. Onset times are refined with a
- *    high-resolution broadband attack envelope.
+ * 5. Temporal tracking per note: 'on' needs a salience jump (onset) and two consecutive report
+ *    frames, so ringing notes are not reported again when the expectation changes. Onsets of
+ *    notes that might be harmonics of lower notes whose (longer) windows are still filling wait
+ *    up to MAX_PENDING_MS for those to settle. A re-strike of a ringing note needs a renewed jump
+ *    with a broadband attack (or a very large jump) and must keep its level and its low partials
+ *    above the pre-attack level once the analysis window lies after the attack. 'off' when the
+ *    note decays 12 dB below its peak or below the floor. Onset times are refined with a
+ *    high-resolution broadband attack envelope. Fresh treble onsets (short windows) must also
+ *    last: pitched bursts that die away within ~100 ms (metronome clicks, UI taps, knocks) are
+ *    dropped (see shortSoundVerdict).
  *
  * 6. Guards: notes the app itself plays (auto-play) are not reported unless a clearly stronger new
  *    onset appears; an ignore window suppresses everything (count-in clicks, UI sounds).
@@ -154,6 +163,7 @@ interface NoteModel {
   delayIn: number;
 }
 
+/** One sound the app itself plays on a key: attack at `from`, sounding until `until` (ms). */
 interface Guard {
   from: number;
   until: number;
@@ -236,6 +246,10 @@ export class PitchDetector {
   private readonly pendingRestrike = new Uint8Array(NOTE_COUNT);
   private readonly pendingBaseDb = new Float64Array(NOTE_COUNT);
   private readonly pendingLowBaseDb = new Float64Array(NOTE_COUNT);
+  /** Whether the short-sound check of the pending onset has been done. */
+  private readonly pendingShortChecked = new Uint8Array(NOTE_COUNT);
+  /** Onset time of the last sound rejected as too short to be a piano note (click, tap). */
+  private readonly shortRejectMs = new Float64Array(NOTE_COUNT).fill(-1e12);
   /** shareLow required by the last freshLowerShadow() call that returned SHADOW_EXPECTED. */
   private shadowNeed = 0;
   /** Consecutive frames with a 'report' verdict. */
@@ -253,7 +267,8 @@ export class PitchDetector {
   private readonly envScratch: Float64Array;
 
   private expected = new Set<number>();
-  private guards = new Map<number, Guard>();
+  /** Per key: the app's own strikes (one window per attack, oldest first). */
+  private guards = new Map<number, Guard[]>();
   private ignoreUntilMs = -Infinity;
 
   private samplesTotal = 0;
@@ -418,17 +433,42 @@ export class PitchDetector {
    * The app itself plays `midis` from `fromMs` (default: now) until `untilMs`. Their sound is not
    * reported as user input; a user strike of the same key is only reported when it is a clearly
    * stronger new onset after the app's own attack.
+   *
+   * Every call describes one attack: repeated app notes on the same key each get their own attack
+   * window (a later attack is never merged into an earlier window, which would leave it
+   * unprotected). Calls with (almost) the same `fromMs` describe the same attack and only extend it.
    */
   setPlaybackGuard(midis: Iterable<number>, untilMs: number, fromMs?: number): void {
-    const from = Number.isFinite(fromMs) ? (fromMs as number) : this.currentTimeMs();
+    const now = this.currentTimeMs();
+    const from = Number.isFinite(fromMs) ? (fromMs as number) : now;
     if (!Number.isFinite(untilMs)) return;
     for (const m of midis) {
       if (!Number.isInteger(m) || m < PIANO_LOW || m > PIANO_HIGH) continue;
-      const g = this.guards.get(m);
-      // Overlapping guards for the same key merge; a new attack (later from) starts a new window.
-      if (g && g.until + GUARD_TAIL_MS >= from && g.from <= from) g.until = Math.max(g.until, untilMs);
-      else this.guards.set(m, { from, until: untilMs });
+      const list = this.pruneGuards(m, now) ?? [];
+      const same = list.find((g) => Math.abs(g.from - from) <= GUARD_SAME_ATTACK_MS);
+      if (same) {
+        same.until = Math.max(same.until, untilMs);
+      } else {
+        list.push({ from, until: Math.max(from, untilMs) });
+        list.sort((a, b) => a.from - b.from);
+        if (list.length > GUARD_MAX_PER_KEY) list.splice(0, list.length - GUARD_MAX_PER_KEY);
+      }
+      this.guards.set(m, list);
     }
+  }
+
+  /** Drop guard windows of `midi` that can no longer matter; returns the remaining list. */
+  private pruneGuards(midi: number, now: number): Guard[] | undefined {
+    const list = this.guards.get(midi);
+    if (!list) return undefined;
+    // Onsets are confirmed up to ~MAX_PENDING_MS (+ grace) after they happen: keep a margin.
+    const keep = list.filter((g) => g.until + GUARD_TAIL_MS + GUARD_KEEP_MS >= now);
+    if (keep.length === 0) {
+      this.guards.delete(midi);
+      return undefined;
+    }
+    if (keep.length !== list.length) this.guards.set(midi, keep);
+    return keep;
   }
 
   clearPlaybackGuard(): void {
@@ -514,6 +554,20 @@ export class PitchDetector {
     this.reportStreak.fill(0);
     this.uniqHist.fill(0);
     this.lowFrames.fill(0);
+    this.pendingJump.fill(0);
+    this.pendingShortChecked.fill(0);
+    this.shortRejectMs.fill(-1e12);
+    this.pendingBaseDb.fill(0);
+    this.pendingLowBaseDb.fill(0);
+    this.onsetExpected.fill(0);
+    // Per-frame caches keyed by the frame counter (which restarts at 0) and candidate state.
+    this.harmFrame.fill(-1);
+    this.candIndexOf.fill(-1);
+    this.candCount = 0;
+    this.candState.fill(0);
+    this.verdict.fill(0);
+    this.residualSal.fill(0);
+    this.amp.fill(0);
     this.bgInitialised = false;
     this.samplesSinceHop = 0;
     this.hopEnergy = 0;
@@ -668,8 +722,27 @@ export class PitchDetector {
   }
 
   private isGuarded(midi: number, t: number): boolean {
-    const g = this.guards.get(midi);
-    return !!g && t >= g.from - 30 && t <= g.until + GUARD_TAIL_MS;
+    const list = this.guards.get(midi);
+    if (!list) return false;
+    for (const g of list) if (t >= g.from - GUARD_EARLY_MS && t <= g.until + GUARD_TAIL_MS) return true;
+    return false;
+  }
+
+  /**
+   * Is an onset of `midi` at `onsetMs` (with salience jump `jumpDb`) the app's own sound? True
+   * when it lies at the attack of any app strike of that key, or inside one of its windows
+   * without being a clearly stronger new strike.
+   */
+  private isAppSound(midi: number, onsetMs: number, jumpDb: number): boolean {
+    const list = this.guards.get(midi);
+    if (!list) return false;
+    for (const g of list) {
+      if (onsetMs < g.from - GUARD_EARLY_MS || onsetMs > g.until + GUARD_TAIL_MS) continue;
+      // The app's own attack (incl. output + input latency) is never user input; afterwards only
+      // a much stronger new onset counts.
+      if (onsetMs <= g.from + GUARD_ATTACK_MS || jumpDb < GUARD_STRONG_JUMP_DB) return true;
+    }
+    return false;
   }
 
   /** Spectral-smoothness capped partial amplitude estimates for note n. */
@@ -1213,6 +1286,16 @@ export class PitchDetector {
           continue;
         }
         const restrike = this.pendingRestrike[n] === 1;
+        if (!restrike && this.pendingShortChecked[n] === 0) {
+          const verdict = this.shortSoundVerdict(n, onset, frameTime);
+          if (verdict === 'wait') continue;
+          if (verdict === 'short') {
+            this.pendingOnsetMs[n] = PENDING_NONE;
+            this.shortRejectMs[n] = onset;
+            continue;
+          }
+          this.pendingShortChecked[n] = 1;
+        }
         // (Deep bass windows are longer than the pending deadline allows: judge them earlier.)
         const settleMs = Math.min(winMs + hopMs, 0.75 * MAX_PENDING_MS);
         if (restrike && frameTime - onset >= settleMs) {
@@ -1248,15 +1331,16 @@ export class PitchDetector {
         const jump = jointJump;
         if (jump < ONSET_JUMP_DB) continue;
         const onset = this.estimateOnset(frameTime - bestRiseAge * hopMs, model);
+        // The decaying tail of a sound already rejected as a click must not start a note again.
+        if (Math.abs(onset - this.shortRejectMs[n]) < SHORT_SOUND_SAME_MS) continue;
         // A note that sounded moments ago and dipped (string beating, damping wobble) must show a
         // genuinely new strike, exactly like a re-strike of a ringing note.
         const recent = frameTime - this.lastOnsetMs[n] < RECENT_NOTE_MS;
-        if (recent && !this.isNewStrike(n, onset, frameTime, levelDb, jump, jointSalJump, pos, avail)) {
+        if (recent && !this.isNewStrike(n, onset, frameTime, levelDb, jump, jointSalJump, pos, avail, snr)) {
           continue;
         }
-        const preIdx = hb + ((pos - (bestRiseAge + 1) + HIST) % HIST);
-        const base = recent ? this.hist[preIdx] : NaN;
-        this.beginPending(n, onset, jump, frameTime, levelDb, snr, out, base, this.lowHist[preIdx]);
+        const pre = this.preAttackLevels(n, pos, bestRiseAge);
+        this.beginPending(n, onset, jump, frameTime, levelDb, snr, out, recent ? pre.res : NaN, pre.low);
         continue;
       }
 
@@ -1264,7 +1348,11 @@ export class PitchDetector {
       if (levelDb > this.peakDb[n]) this.peakDb[n] = levelDb;
       const decayed = levelDb < this.peakDb[n] - OFF_DROP_DB || snr < th.expDb - 4 || !present;
       if (decayed) {
-        if (++this.lowFrames[n] >= 2) {
+        // While the raw salience is still near its peak, a collapsed residual is usually the
+        // hammer transient of a new strike letting a neighbour/octave explain the note away for
+        // a frame or two (pedal re-strikes): demand a longer drop before calling the note off.
+        const glitch = present && salDb >= this.peakDb[n] - OFF_SAL_HOLD_DB;
+        if (++this.lowFrames[n] >= (glitch ? 4 : 2)) {
           if (st === 1) {
             out.push({ type: 'off', midi, velocity: 0, timeMs: frameTime - hopMs, expected: this.onsetExpected[n] === 1, snrDb: snr });
           }
@@ -1281,9 +1369,9 @@ export class PitchDetector {
       if (resJump < RESTRIKE_ATTACK_JUMP_DB || salJump < RESTRIKE_ATTACK_JUMP_DB) continue;
       const riseAge = Math.min(bestRiseAge, 2);
       const onset = this.estimateOnset(frameTime - riseAge * hopMs, model);
-      if (!this.isNewStrike(n, onset, frameTime, levelDb, resJump, salJump, pos, avail)) continue;
-      const preIdx = hb + ((pos - (riseAge + 1) + HIST) % HIST);
-      this.beginPending(n, onset, resJump, frameTime, levelDb, snr, out, this.hist[preIdx], this.lowHist[preIdx]);
+      if (!this.isNewStrike(n, onset, frameTime, levelDb, resJump, salJump, pos, avail, snr)) continue;
+      const pre = this.preAttackLevels(n, pos, riseAge);
+      this.beginPending(n, onset, resJump, frameTime, levelDb, snr, out, pre.res, pre.low);
     }
     this.prevAmp.set(this.amp);
     this.histPos = (pos + 1) % HIST;
@@ -1305,23 +1393,51 @@ export class PitchDetector {
     salJump: number,
     pos: number,
     avail: number,
+    snrDb: number,
   ): boolean {
     const hopMs = (this.hopSize * 1000) / this.sampleRate;
     const winMs = (this.models[n].lenIn * 1000) / this.sampleRate;
     const minGap = Math.max(60, 0.5 * winMs);
+    // A clearly audible note (high SNR) has steady level estimates, so a re-strike can be judged
+    // more leniently: a re-strike over a ringing note (pedal) adds only a few dB of broadband
+    // attack, and players vary their touch, so a repeated strike may be somewhat softer than the
+    // previous one. Near the noise floor, level estimates fluctuate by several dB from frame to
+    // frame and the strict criteria apply.
+    const clear = snrDb >= RESTRIKE_CLEAR_SNR_DB;
     const atk = this.findAttack(frameTime - hopMs * 2.5 - winMs * 0.5, frameTime);
-    const attack = !!atk && atk.riseDb >= RESTRIKE_ATTACK_DB && atk.timeMs > this.lastOnsetMs[n] + minGap;
+    const attack =
+      !!atk && atk.riseDb >= (clear ? RESTRIKE_ATTACK_CLEAR_DB : RESTRIKE_ATTACK_DB) && atk.timeMs > this.lastOnsetMs[n] + minGap;
     if (onsetMs <= this.lastOnsetMs[n] + minGap) return false;
     const before = this.olderMax(n, pos, avail);
-    if (attack && resJump >= RESTRIKE_ATTACK_JUMP_DB && salJump >= RESTRIKE_ATTACK_JUMP_DB && levelDb >= before - 1) return true;
+    const margin = clear ? RESTRIKE_BELOW_BEFORE_DB : 1;
+    if (attack && resJump >= RESTRIKE_ATTACK_JUMP_DB && salJump >= RESTRIKE_ATTACK_JUMP_DB && levelDb >= before - margin) {
+      return true;
+    }
     return resJump >= RESTRIKE_JUMP_DB && salJump >= RESTRIKE_JUMP_DB && levelDb >= before + 3;
   }
 
-  /** Max residual level 3..HIST frames ago (the level before a possible recent dip). */
+  /**
+   * Max residual level 3..HIST-1 frames ago (the level before a possible recent dip). The slot at
+   * `pos` already holds the current frame, so at most HIST-1 frames back are history.
+   */
   private olderMax(n: number, pos: number, avail: number): number {
     let m = -Infinity;
-    for (let a = 3; a <= avail; a++) m = Math.max(m, this.hist[n * HIST + ((pos - a + HIST) % HIST)]);
+    const last = Math.min(avail, HIST - 1);
+    for (let a = 3; a <= last; a++) m = Math.max(m, this.hist[n * HIST + ((pos - a + HIST) % HIST)]);
     return m;
+  }
+
+  /**
+   * Residual and low-partial level of note n in the frame right before a rise that happened
+   * `riseAge` frames before the current one. That frame can show a collapsed residual (its window
+   * may already hold the hammer transient, which briefly lets another candidate explain the note
+   * away); a collapsed value would make any later level look like a big rise, so the raw salience
+   * of that frame (an upper bound of the residual) is used instead.
+   */
+  private preAttackLevels(n: number, pos: number, riseAge: number): { res: number; low: number } {
+    const i = n * HIST + ((pos - (riseAge + 1) + HIST) % HIST);
+    const res = this.hist[i] < this.salHist[i] - PRE_ATTACK_COLLAPSE_DB ? this.salHist[i] : this.hist[i];
+    return { res, low: this.lowHist[i] };
   }
 
   private beginPending(
@@ -1337,7 +1453,17 @@ export class PitchDetector {
     restrikeLowBaseDb = 0,
   ): void {
     const restrike = Number.isFinite(restrikeBaseDb);
-    if (!restrike && this.explainersSettled(n, onsetMs, frameTime)) {
+    // Treble onsets are confirmed only once the sound has proven to last (see shortSoundVerdict).
+    let shortChecked = restrike;
+    if (!restrike) {
+      const verdict = this.shortSoundVerdict(n, onsetMs, frameTime);
+      if (verdict === 'short') {
+        this.shortRejectMs[n] = onsetMs;
+        return;
+      }
+      shortChecked = verdict === 'ok';
+    }
+    if (!restrike && shortChecked && this.explainersSettled(n, onsetMs, frameTime)) {
       if (this.active[n] === 1) {
         out.push({ type: 'off', midi: n + PIANO_LOW, velocity: 0, timeMs: onsetMs, expected: this.onsetExpected[n] === 1, snrDb });
       }
@@ -1348,8 +1474,65 @@ export class PitchDetector {
     this.pendingJump[n] = jumpDb;
     this.pendingMiss[n] = 0;
     this.pendingRestrike[n] = restrike ? 1 : 0;
+    this.pendingShortChecked[n] = shortChecked ? 1 : 0;
     this.pendingBaseDb[n] = restrike ? restrikeBaseDb : 0;
     this.pendingLowBaseDb[n] = restrike ? restrikeLowBaseDb : 0;
+  }
+
+  /**
+   * Time after the onset (ms) at which note n is checked for being a short non-piano sound, or 0
+   * when the note is not checked. Only notes with short analysis windows (about A4 and up) are
+   * checked: metronome clicks, UI taps and knocks on wood or glass are pitched bursts in that
+   * range that die away within a few tens of milliseconds, while even a staccato piano note keeps
+   * most of its level for that long (the damper needs time). For most notes the check costs
+   * little or no extra latency, because two report frames are needed anyway; only sounds that
+   * already fell steeply wait SHORT_SOUND_LATE_MS longer (see shortSoundVerdict).
+   */
+  private shortSoundCheckMs(n: number): number {
+    const winMs = (this.models[n].lenIn * 1000) / this.sampleRate;
+    return winMs <= SHORT_SOUND_MAX_WIN_MS ? winMs + SHORT_SOUND_HOLD_MS : 0;
+  }
+
+  /**
+   * Is the fresh onset of note n at onsetMs a piano note ('ok'), a short pitched burst that died
+   * away ('short': metronome click, UI tap, knock), or not decidable yet ('wait')? Notes without
+   * the check are always 'ok'. Uses the saliences track() stored in the history ring (the current
+   * frame at histPos).
+   *
+   * From shortSoundCheckMs on, a sound still within SHORT_SOUND_DROP_DB of its peak since the
+   * onset is accepted at once. A sound that fell further is either a click or a weak treble note
+   * whose strings beat (dips of 15-25 dB are normal there), so it is judged SHORT_SOUND_LATE_MS
+   * later on the mean of the last two frames (robust against a single beating dip): a click has
+   * then lost SHORT_SOUND_DEAD_DB or nearly all of its height above the level before the onset,
+   * a piano note has not.
+   */
+  private shortSoundVerdict(n: number, onsetMs: number, frameTime: number): 'ok' | 'short' | 'wait' {
+    const checkMs = this.shortSoundCheckMs(n);
+    if (checkMs === 0) return 'ok';
+    const age = frameTime - onsetMs;
+    if (age < checkMs) return 'wait';
+    const hopMs = (this.hopSize * 1000) / this.sampleRate;
+    const hb = n * HIST;
+    const pos = this.histPos;
+    const now = this.salHist[hb + pos];
+    let peak = now;
+    let pre = Number.NaN;
+    const last = Math.min(this.framesAnalysed, HIST - 1);
+    for (let a = 1; a <= last; a++) {
+      const v = this.salHist[hb + ((pos - a + HIST) % HIST)];
+      // Frames whose window ended before the onset cannot contain the sound.
+      if (frameTime - a * hopMs < onsetMs) {
+        pre = v;
+        break;
+      }
+      peak = Math.max(peak, v);
+    }
+    if (peak - now < SHORT_SOUND_DROP_DB) return 'ok';
+    if (age < checkMs + SHORT_SOUND_LATE_MS) return 'wait';
+    const lost = peak - (now + this.salHist[hb + ((pos - 1 + HIST) % HIST)]) / 2;
+    if (lost >= SHORT_SOUND_DEAD_DB) return 'short';
+    const height = peak - pre;
+    return lost >= SHORT_SOUND_DROP_DB && height > 0 && lost >= SHORT_SOUND_DEAD_SHARE * height ? 'short' : 'ok';
   }
 
   private startNote(
@@ -1369,13 +1552,11 @@ export class PitchDetector {
     this.lowFrames[n] = 0;
     const expected = this.expected.has(midi);
     this.onsetExpected[n] = expected ? 1 : 0;
-    let suppress = !inRange || onsetMs < this.ignoreUntilMs || this.currentTimeMs() < this.ignoreUntilMs;
-    const g = this.guards.get(midi);
-    if (!suppress && g && onsetMs >= g.from - 30 && onsetMs <= g.until + GUARD_TAIL_MS) {
-      // The app's own attack (incl. output + input latency) is never user input; afterwards only a
-      // much stronger new onset counts.
-      if (onsetMs <= g.from + GUARD_ATTACK_MS || jumpDb < GUARD_STRONG_JUMP_DB) suppress = true;
-    }
+    const suppress =
+      !inRange ||
+      onsetMs < this.ignoreUntilMs ||
+      this.currentTimeMs() < this.ignoreUntilMs ||
+      this.isAppSound(midi, onsetMs, jumpDb);
     if (suppress) {
       this.active[n] = 2;
       return;
@@ -1442,12 +1623,22 @@ const ONSET_JUMP_DB = 6;
 const ONSET_SAL_JUMP_DB = 4;
 const RESTRIKE_JUMP_DB = 10;
 const RESTRIKE_ATTACK_DB = 4;
+/** Attack rise that suffices for a re-strike of a clearly audible note (over its own ringing). */
+const RESTRIKE_ATTACK_CLEAR_DB = 2.5;
+/** SNR (dB) from which a note counts as clearly audible for re-strike decisions. */
+const RESTRIKE_CLEAR_SNR_DB = 28;
+/** A residual this far below the raw salience counts as collapsed (see preAttackLevels). */
+const PRE_ATTACK_COLLAPSE_DB = 10;
+/** With an attack, a clearly audible re-strike may stay this far below the level before the recent dip. */
+const RESTRIKE_BELOW_BEFORE_DB = 6;
 const RESTRIKE_ATTACK_JUMP_DB = 3;
 /** A confirmed re-strike lifts the level this much above the level right before its attack. */
 const RESTRIKE_HOLD_DB = 3;
 /** Frames after MAX_PENDING_MS during which a pending onset may still be confirmed. */
 const PENDING_GRACE_FRAMES = 4;
 const OFF_DROP_DB = 12;
+/** A note whose raw salience is within this of its peak is not switched off quickly (see track). */
+const OFF_SAL_HOLD_DB = 8;
 const MAX_PENDING_MS = 220;
 /** A note whose last onset is more recent than this needs a new strike to be reported again. */
 const RECENT_NOTE_MS = 1500;
@@ -1457,9 +1648,31 @@ const EXPLAINER_INTERVALS = [12, 19, 24];
 const EXPLAINER_RATIOS = [2, 3, 4];
 /** Minimum shareLow of an expected note shadowed by an expected, freshly struck n-12/-19/-24. */
 const SHADOW_SHARE_NEED = [0.18, 0.12, 0.06];
+/** Notes with analysis windows up to this length (ms) get the short-sound check. */
+const SHORT_SOUND_MAX_WIN_MS = 32;
+/** The short-sound check looks this long (ms) after the end of the first window holding the onset. */
+const SHORT_SOUND_HOLD_MS = 40;
+/** A sound still within this (dB) of its peak by then is accepted as a piano note. */
+const SHORT_SOUND_DROP_DB = 12;
+/** Sounds that fell further are judged again this much later (ms). */
+const SHORT_SOUND_LATE_MS = 50;
+/** ... and rejected when they lost this much (dB) below their peak, */
+const SHORT_SOUND_DEAD_DB = 30;
+/** ... or this share of their height above the level before the onset. */
+const SHORT_SOUND_DEAD_SHARE = 0.8;
+/** Onsets this close (ms) to a rejected short sound belong to it. */
+const SHORT_SOUND_SAME_MS = 40;
 const GUARD_TAIL_MS = 300;
 const GUARD_ATTACK_MS = 350;
 const GUARD_STRONG_JUMP_DB = 10;
+/** A guard window starts this much before its `from` (timing jitter between the two clocks). */
+const GUARD_EARLY_MS = 30;
+/** setPlaybackGuard calls whose `from` differs less than this describe the same app attack. */
+const GUARD_SAME_ATTACK_MS = 20;
+/** Expired guard windows are kept this long (pending onsets are confirmed late). */
+const GUARD_KEEP_MS = 1000;
+/** At most this many app attacks are remembered per key (a fast repeated note). */
+const GUARD_MAX_PER_KEY = 16;
 
 function clamp01(v: number): number {
   return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5;

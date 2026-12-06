@@ -4,8 +4,10 @@
  *  - Connects to one input (deviceId) or to all inputs (deviceId null / not found).
  *  - Hot-plug: devices appearing/disappearing are picked up through MIDIAccess.onstatechange;
  *    notes held on a device that disappears are released so nothing stays stuck.
- *  - Parses note on (0x9n, vel > 0), note off (0x8n, or 0x9n with vel 0), sustain (CC64 >= 64 on),
- *    all-notes-off / all-sound-off (CC123 / CC120) on all 16 channels. System real-time messages
+ *  - Parses note on (0x9n, vel > 0), note off (0x8n, or 0x9n with vel 0), sustain (CC64 >= 64 on,
+ *    CC121 reset-all-controllers = off), all-notes-off / all-sound-off (CC123 / CC120) on all 16
+ *    channels. The hub's sustain is on while any listened-to device holds its pedal down; a device
+ *    that is unplugged, deselected or disconnected releases its pedal. System real-time messages
  *    (clock, active sensing, ...) and SysEx are ignored.
  *  - Timestamps come from MIDIMessageEvent.timeStamp (same base as performance.now()); a missing
  *    or implausible stamp falls back to performance.now().
@@ -136,6 +138,8 @@ export function parseMidiBytes(data: ArrayLike<number> | null | undefined): Midi
       out.push({ kind: 'noteoff', channel, midi: d1, velocity: d2 / 127 });
     } else if (type === 0xb0) {
       if (d1 === 64) out.push({ kind: 'sustain', channel, on: d2 >= 64 });
+      // Reset All Controllers resets the damper pedal too.
+      else if (d1 === 121) out.push({ kind: 'sustain', channel, on: false });
       else if (d1 === 123 || d1 === 120) out.push({ kind: 'allnotesoff', channel });
     }
   }
@@ -226,6 +230,8 @@ export class MidiInput {
   private attached = new Map<string, MidiInputLike>();
   /** Notes held per input id (to release them when the device disappears). */
   private heldByDevice = new Map<string, Set<number>>();
+  /** Inputs whose sustain pedal is currently down. */
+  private sustainBy = new Set<string>();
   private _status: MidiStatus = 'idle';
   private _error: string | null = null;
   private echo = false;
@@ -300,6 +306,7 @@ export class MidiInput {
    */
   async connect(hub: InputHub, opts: MidiConnectOptions = {}): Promise<MidiStatus> {
     const seq = ++this.connectSeq;
+    if (this.hub && this.hub !== hub) this.releaseHub();
     this.hub = hub;
     this.wantedId = opts.deviceId ?? null;
     if (opts.echo !== undefined) this.setEcho(opts.echo, opts.outputId ?? null);
@@ -337,10 +344,18 @@ export class MidiInput {
     if (this.access) this.syncInputs();
   }
 
-  /** Stop listening and release held notes. MIDI access itself is kept for a quick reconnect. */
+  /**
+   * Stop listening, release held notes and the sustain pedal. The next connect() requests MIDI
+   * access again (the browser remembers the permission, so this is quick).
+   */
   disconnect(): void {
     this.connectSeq++;
     for (const id of [...this.attached.keys()]) this.detachInput(id);
+    // Pedal state of inputs that were never attached (cannot normally happen) is dropped too.
+    if (this.sustainBy.size > 0) {
+      this.sustainBy.clear();
+      this.applySustain(this.now());
+    }
     this.allEchoOff();
     if (this.access) this.access.onstatechange = null;
     this.access = null;
@@ -448,7 +463,26 @@ export class MidiInput {
       }
     }
     this.attached.delete(id);
-    this.releaseDevice(id, this.now());
+    const t = this.now();
+    this.releaseDevice(id, t);
+    // A pedal held on a device we no longer listen to would otherwise stay down forever.
+    if (this.sustainBy.delete(id)) this.applySustain(t);
+  }
+
+  /** Release every held note and the pedal on the current hub (before switching hubs). */
+  private releaseHub(): void {
+    const t = this.now();
+    for (const id of [...this.heldByDevice.keys()]) this.releaseDevice(id, t);
+    if (this.sustainBy.size > 0) {
+      this.sustainBy.clear();
+      this.applySustain(t);
+    }
+  }
+
+  /** Push the combined pedal state (down while any device holds it) to the hub. */
+  private applySustain(timeMs: number): void {
+    const ext = this.hub as Partial<InputHubExt> | null;
+    if (ext && typeof ext.setSustain === 'function') ext.setSustain(this.sustainBy.size > 0, timeMs);
   }
 
   private releaseDevice(id: string, timeMs: number): void {
@@ -499,11 +533,11 @@ export class MidiInput {
           hub.emit({ type: 'off', midi: m.midi, velocity: m.velocity, timeMs, source: 'midi' });
           if (this.echo) this.sendToOutputs({ type: 'off', midi: m.midi, velocity: 0 });
           break;
-        case 'sustain': {
-          const ext = hub as Partial<InputHubExt>;
-          if (typeof ext.setSustain === 'function') ext.setSustain(m.on, timeMs);
+        case 'sustain':
+          if (m.on) this.sustainBy.add(deviceId);
+          else this.sustainBy.delete(deviceId);
+          this.applySustain(timeMs);
           break;
-        }
         case 'allnotesoff':
           this.releaseDevice(deviceId, timeMs);
           break;

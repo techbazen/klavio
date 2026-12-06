@@ -175,6 +175,41 @@ export async function sequenceTrials(): Promise<Trial[]> {
   return out;
 }
 
+/**
+ * Fast repeated notes (the same key struck again and again, e.g. "Twinkle Twinkle" or 8th-note
+ * accompaniment), with slightly varying loudness (+-2.5 dB): damped (key released shortly before
+ * the next strike) and with the pedal down (the previous strike still rings).
+ */
+export async function repeatedNoteTrials(notes = [48, 55, 60, 64, 67, 72, 79, 84], gaps = [0.2, 0.3, 0.45]): Promise<Trial[]> {
+  const out: Trial[] = [];
+  const r = rng(77);
+  for (const n of notes) {
+    for (const gap of gaps) {
+      for (const pedal of [false, true]) {
+        const count = 6;
+        const len = 0.3 + count * gap + 0.6;
+        let sig: Float32Array = new Float32Array(Math.round(len * EVAL_SR));
+        const played: { midi: number; onsetMs: number }[] = [];
+        for (let i = 0; i < count; i++) {
+          const start = 0.3 + i * gap;
+          const gain = 0.6 * Math.pow(10, ((r() * 2 - 1) * 2.5) / 20);
+          const note = await renderNote(n, EVAL_SR, len, start, gain);
+          if (!pedal) {
+            // Key released 85% into the gap: damper decay (~-25 dB in 100 ms).
+            const rel = Math.round((start + 0.85 * gap) * EVAL_SR);
+            for (let j = rel; j < note.length; j++) note[j] *= Math.exp(-((j - rel) / EVAL_SR) * 30);
+          }
+          sig = mixInto(sig, note);
+          played.push({ midi: n, onsetMs: start * 1000 });
+        }
+        sig = addNoise(sig, NOISE_DB, n * 3 + Math.round(gap * 100));
+        out.push({ name: `${midiToName(n)} x${count} every ${gap * 1000} ms${pedal ? ' (pedal)' : ''}`, signal: sig, played, expected: [n] });
+      }
+    }
+  }
+  return out;
+}
+
 /** Noise-only trials: nothing may be reported. */
 export function noiseTrials(): Trial[] {
   const len = EVAL_SR * 3;
