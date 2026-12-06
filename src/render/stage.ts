@@ -89,7 +89,10 @@ export class Stage {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true } as CanvasRenderingContext2DSettings);
+    // NOT desynchronized: a low-latency canvas draws straight to the screen on Android, so a
+    // half-drawn frame shows (dark background, then the white sheet music on top): the staff
+    // view flickered continuously on a Galaxy Tab. Normal double buffering only shows whole frames.
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Canvas 2D not supported');
     this.ctx = ctx;
     this.resize();
