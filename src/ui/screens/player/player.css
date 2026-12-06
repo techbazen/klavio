@@ -81,11 +81,11 @@
 .results { padding: 26px 30px 28px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 .results h2 { font-size: 32px; }
 .res-stars { display: flex; gap: 10px; align-items: flex-end; height: 86px; }
-.res-star { width: 64px; height: 64px; display: block; transform: scale(0.85); transition: transform 0.35s cubic-bezier(.2, 1.6, .4, 1); }
+.res-star { width: 64px; height: 64px; display: block; overflow: visible; transform: scale(0.85); transition: transform 0.35s cubic-bezier(.2, 1.6, .4, 1); }
 .res-star.s1 { width: 82px; height: 82px; }
 .res-star path { fill: rgba(255, 255, 255, 0.1); stroke: rgba(255, 255, 255, 0.18); stroke-width: 1; }
-.res-star.on { transform: scale(1); }
-.res-star.on path { fill: var(--brass); stroke: #fff3cf; filter: drop-shadow(0 0 12px rgba(227, 168, 33, 0.7)); }
+.res-star.on { transform: scale(1); filter: drop-shadow(0 0 12px rgba(227, 168, 33, 0.55)); }
+.res-star.on path { fill: var(--brass); stroke: #fff3cf; }
 .res-body { display: flex; gap: 30px; align-items: center; width: 100%; justify-content: center; flex-wrap: wrap; }
 .res-donut { position: relative; width: 132px; height: 132px; }
 .res-donut-label { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }

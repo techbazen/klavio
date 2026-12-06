@@ -155,7 +155,7 @@ export function createMicOnsetStream(source: TappableSource, opts: OnsetDetector
   let untap: (() => void) | null = null;
   let startedSource = false;
 
-  return {
+  const stream: OnsetStream = {
     async start() {
       if (untap) return;
       detector.reset();
@@ -175,7 +175,7 @@ export function createMicOnsetStream(source: TappableSource, opts: OnsetDetector
         await source.start();
       }
       if (!source.running) {
-        this.stop();
+        stream.stop();
         throw new CalibrationError('mic-unavailable', 'The microphone could not be started.');
       }
     },
@@ -192,6 +192,7 @@ export function createMicOnsetStream(source: TappableSource, opts: OnsetDetector
       };
     },
   };
+  return stream;
 }
 
 // ------------------------------------------------------------------ measurement

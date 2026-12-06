@@ -21,14 +21,14 @@
 .ob-top-logo { justify-self: start; transition: opacity 0.2s ease; }
 .ob-top-logo.hide { opacity: 0; visibility: hidden; }
 .ob-skip { justify-self: end; color: var(--ink-2); }
-.ob-dots { list-style: none; display: flex; align-items: center; gap: 2px; margin: 0; padding: 0; }
-.ob-dot { position: relative; width: 30px; height: 40px; border: 0; padding: 0; background: transparent; transition: width 0.25s ease; }
+.ob-dots { list-style: none; display: flex; align-items: center; gap: 0; margin: 0; padding: 0; }
+.ob-dot { position: relative; width: 40px; height: 44px; border: 0; padding: 0; background: transparent; transition: width 0.25s ease; }
 .ob-dot::after {
   content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; border-radius: 5px;
   transform: translate(-50%, -50%); background: var(--line-2); transition: width 0.25s ease, background 0.25s ease;
 }
 .ob-dot.done::after { background: var(--brass); }
-.ob-dot.now { width: 44px; }
+.ob-dot.now { width: 52px; }
 .ob-dot.now::after { width: 30px; background: var(--felt); }
 .ob-dot:disabled { cursor: default; }
 .ob-dot:focus-visible { border-radius: 10px; }

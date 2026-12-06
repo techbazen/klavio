@@ -60,7 +60,7 @@ export async function boot() {
 }
 
 function registerServiceWorker() {
-  if (!('serviceWorker' in navigator) || import.meta.env.DEV) return;
+  if (!__PWA__ || !('serviceWorker' in navigator) || import.meta.env.DEV) return;
   if (location.protocol !== 'https:' && location.hostname !== 'localhost') return;
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {

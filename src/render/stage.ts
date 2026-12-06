@@ -67,6 +67,8 @@ export class Stage {
   private bottomPad = 0;
   private staffTop = 0;
   private staffH = 0;
+  /** CSS px at the top covered by the player's HUD; the paper staff starts below it. */
+  private topInset = 0;
   private fallTop = 0;
   private fallBottom = 0;
   private lastT = 0;
@@ -150,6 +152,13 @@ export class Stage {
     this.relayout();
   }
 
+  setTopInset(px: number) {
+    const v = Math.max(0, Math.round(px));
+    if (v === this.topInset) return;
+    this.topInset = v;
+    this.relayout();
+  }
+
   private relayout() {
     const W = this.W;
     const H = this.H;
@@ -159,13 +168,13 @@ export class Stage {
     this.kbTop = H - this.kbH - this.bottomPad;
     const view = this.opts.view;
     if (view === 'staff') {
-      this.staffTop = 8;
-      this.staffH = this.kbTop - 18;
+      this.staffTop = this.topInset + 8;
+      this.staffH = this.kbTop - this.staffTop - 10;
       this.fallTop = this.kbTop;
       this.fallBottom = this.kbTop;
     } else if (view === 'split') {
-      this.staffTop = 8;
-      this.staffH = Math.round(Math.min(250, Math.max(150, (this.kbTop - 10) * 0.42)));
+      this.staffTop = this.topInset + 8;
+      this.staffH = Math.round(Math.min(250, Math.max(150, (this.kbTop - this.staffTop - 2) * 0.42)));
       this.fallTop = this.staffTop + this.staffH + 8;
       this.fallBottom = this.kbTop - 8;
     } else {

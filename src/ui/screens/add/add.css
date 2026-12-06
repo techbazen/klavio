@@ -109,7 +109,7 @@
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   margin: 24px calc(-1 * clamp(18px, 3vw, 40px)) -48px;
   padding: 14px clamp(18px, 3vw, 40px) max(14px, env(safe-area-inset-bottom));
-  background: rgba(246, 242, 234, 0.9);
+  background: rgba(246, 242, 234, 0.97);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border-top: 1px solid var(--line);
 }

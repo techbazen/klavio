@@ -156,6 +156,14 @@ export default function Player({ id }: { id: string }) {
   const stored = useAppStore((s) => s.playConfig);
   const [config, setConfig] = useState<PlayConfig>(() => (stored && stored.songId === id ? stored : defaultConfig(id)));
   const [runKey, setRunKey] = useState(0);
+  // A new play config from elsewhere (e.g. a workout card) while this screen is open starts a fresh run.
+  useEffect(() => {
+    if (stored && stored.songId === id && stored !== config) {
+      setConfig(stored);
+      setRunKey((k) => k + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored, id]);
 
   const arranged = useMemo(() => (song ? (config.arrangement === 'full' ? song : simplifyArrangement(song, config.arrangement)) : null), [song, config.arrangement]);
 
@@ -653,6 +661,8 @@ function Results({ song, summary, judgements, mode, hands, t, onAgain, onNext, o
     }
     return totals;
   }, [bars, judgements, song, hands]);
+  const firstBar = perBar.findIndex((b) => b.total > 0);
+  const lastBar = perBar.length - 1 - [...perBar].reverse().findIndex((b) => b.total > 0);
   return (
     <Modal dark labelledBy="res-title">
       <div className="results">
@@ -705,6 +715,8 @@ function Results({ song, summary, judgements, mode, hands, t, onAgain, onNext, o
             <span className="small muted-dark">{t('bars')}</span>
             <div className="bar-heat">
               {perBar.map((b, i) => {
+                // only the bars of the part that was practised
+                if (i < firstBar || i > lastBar) return null;
                 const a = b.total ? b.hit / b.total : null;
                 const color = a == null ? 'rgba(255,255,255,0.08)' : a >= 0.9 ? 'var(--right)' : a >= 0.6 ? '#f5c451' : 'var(--danger)';
                 return (

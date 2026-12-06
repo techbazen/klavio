@@ -6,6 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 const preview = process.env.PREVIEW === '1';
 
 export default defineConfig({
+  define: { __PWA__: JSON.stringify(!preview) },
   plugins: [
     react(),
     !preview &&

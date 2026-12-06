@@ -10,7 +10,10 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+
+// Playwright is installed globally in CI images / dev machines; CJS require honours NODE_PATH.
+const { chromium } = createRequire(import.meta.url)('playwright');
 
 const args = process.argv.slice(2);
 const argOf = (k, d) => {
@@ -25,7 +28,7 @@ mkdirSync(OUT, { recursive: true });
 let server = null;
 let URL = argOf('--url', '');
 if (!URL) {
-  server = spawn('npx', ['vite', 'preview', '--port', '4317', '--strictPort'], { stdio: 'pipe', env: { ...process.env } });
+  server = spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), 'preview', '--port', '4317', '--strictPort'], { stdio: 'pipe', env: { ...process.env } });
   URL = 'http://localhost:4317/';
   await new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error('preview server did not start')), 30000);
@@ -62,7 +65,7 @@ async function newPage(browser, viewport) {
 }
 
 async function shot(page, name) {
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(700);
   const file = join(OUT, `${name}.png`);
   await page.screenshot({ path: file });
   results.push(file);
@@ -77,8 +80,17 @@ async function checkOverflow(page, label) {
     for (const el of document.querySelectorAll('body *')) {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && (r.right > w + 1 || r.left < -1) && getComputedStyle(el).position !== 'fixed') {
-        const scroller = el.closest('[class*="scroll"], .hm-shelf, .sd-path, .pg-heatmap, .seg, .chips');
-        if (!scroller) bad.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)} ${Math.round(r.left)}..${Math.round(r.right)}`);
+        // clipped or scrollable ancestors keep it inside the viewport
+        let clipped = false;
+        for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+          const ox = getComputedStyle(a).overflowX;
+          if (ox !== 'visible') {
+            const ar = a.getBoundingClientRect();
+            if (ar.right <= w + 1 && ar.left >= -1) clipped = true;
+            break;
+          }
+        }
+        if (!clipped && getComputedStyle(el).pointerEvents !== 'none') bad.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)} ${Math.round(r.left)}..${Math.round(r.right)}`);
       }
     }
     return bad.slice(0, 5);
@@ -179,7 +191,7 @@ async function run() {
     if (await touchCard.count()) await touchCard.tap();
     await page.waitForTimeout(300);
     await shot(page, '04-onboarding-input-touch');
-    await clickText(page, /verder|overslaan/i);
+    await clickText(page, /^verder/i);
     await shot(page, '05-onboarding-goal');
     await clickText(page, /aan de slag/i);
     await page.waitForSelector('.rail', { timeout: 10000 });

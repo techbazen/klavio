@@ -6,6 +6,9 @@ import { PracticeEngine, type AutoCancelEvent } from '../../../practice/engine';
 import { Stage, type StageView } from '../../../render/stage';
 import { getInputService } from '../../services/input';
 
+/** Height of the player HUD bar (CSS px); the paper staff is drawn below it. */
+const HUD_INSET_PX = 64;
+
 export interface HudState {
   status: EngineStatus;
   beat: number;
@@ -77,6 +80,7 @@ export class PlayerController {
       ...init.opts,
     };
     this.stage = new Stage(init.canvas);
+    this.stage.setTopInset(HUD_INSET_PX);
     this.stage.setOptions({
       view: init.view,
       noteNames: init.settings.noteNames,
