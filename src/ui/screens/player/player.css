@@ -32,7 +32,7 @@
 .tl-loop { position: absolute; top: 0; bottom: 0; background: rgba(227, 168, 33, 0.35); border-left: 2px solid var(--brass); border-right: 2px solid var(--brass); }
 .tl-fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, rgba(46, 212, 122, 0.25), rgba(46, 212, 122, 0.5)); pointer-events: none; }
 .tl-head { position: absolute; top: 3px; bottom: 3px; width: 4px; margin-left: -2px; border-radius: 4px; background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.6); pointer-events: none; }
-.loop-chip { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 10px; border-radius: 999px; border: 0; background: var(--brass); color: #1a1720; font-weight: 700; }
+.loop-chip { display: inline-flex; align-items: center; gap: 2px; height: 40px; min-width: 52px; justify-content: center; padding: 0 12px; border-radius: 999px; border: 0; background: var(--brass); color: #1a1720; font-weight: 700; }
 
 .tempo-pop {
   position: absolute; top: 68px; right: 70px; z-index: 6; width: 320px; padding: 16px; border-radius: 18px;

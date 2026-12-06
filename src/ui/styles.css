@@ -150,6 +150,8 @@ p { margin: 0; }
 textarea.input { padding: 12px 14px; min-height: 160px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 14px; line-height: 1.5; }
 .toggle { position: relative; width: 56px; height: 32px; border-radius: 999px; border: 0; background: var(--line-2); transition: background 0.15s; flex: none; }
 .toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform 0.15s; }
+/* invisible larger touch target (the visible switch stays 56x32) */
+.toggle::before { content: ''; position: absolute; inset: -8px -6px; }
 .toggle[aria-checked='true'] { background: var(--ok); }
 .toggle[aria-checked='true']::after { transform: translateX(24px); }
 input[type='range'] { -webkit-appearance: none; appearance: none; width: 100%; height: 36px; background: transparent; }
