@@ -7,3 +7,6 @@ dist
 test-results
 screenshots-tmp
 tests/e2e/shots/
+
+# TypeScript incremental build info
+*.tsbuildinfo
