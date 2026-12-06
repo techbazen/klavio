@@ -79,8 +79,26 @@ export const useRouter = create<RouterState>((set) => ({
   },
 }));
 
+/**
+ * A screen can veto leaving via the browser/Android back gesture (e.g. the Player pauses
+ * instead of silently discarding an attempt). Return true to allow leaving.
+ */
+let leaveGuard: (() => boolean) | null = null;
+export function setLeaveGuard(fn: (() => boolean) | null) {
+  leaveGuard = fn;
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
+    const current = useRouter.getState().route;
+    if (leaveGuard && !leaveGuard()) {
+      try {
+        history.pushState(null, '', routeToHash(current));
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     depth = Math.max(0, depth - 1);
     useRouter.setState({ route: hashToRoute(location.hash) });
   });

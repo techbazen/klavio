@@ -1,6 +1,7 @@
 import { BarChart3, Library, Plus, Settings as SettingsIcon } from 'lucide-react';
 import { Suspense, lazy, useEffect, type ReactNode } from 'react';
 import { useAppStore } from './appStore';
+import { useUpdateStore } from './boot';
 import { Toasts } from './components/common';
 import { Logo } from './components/Logo';
 import { useStrings } from './i18n';
@@ -16,8 +17,8 @@ const Settings = lazy(() => import('./screens/Settings'));
 const Onboarding = lazy(() => import('./screens/Onboarding'));
 
 const STR = {
-  nl: { songs: 'Nummers', add: 'Toevoegen', progress: 'Voortgang', settings: 'Instellingen', loading: 'Laden…' },
-  en: { songs: 'Songs', add: 'Add', progress: 'Progress', settings: 'Settings', loading: 'Loading…' },
+  nl: { songs: 'Nummers', add: 'Toevoegen', progress: 'Voortgang', settings: 'Instellingen', loading: 'Laden…', update: 'Er is een nieuwe versie van Klavio.', updateBtn: 'Nu bijwerken' },
+  en: { songs: 'Songs', add: 'Add', progress: 'Progress', settings: 'Settings', loading: 'Loading…', update: 'A new version of Klavio is available.', updateBtn: 'Update now' },
 };
 
 function Rail({ route }: { route: Route }) {
@@ -64,6 +65,20 @@ function Screen({ route }: { route: Route }) {
   }
 }
 
+function UpdateBanner() {
+  const t = useStrings(STR);
+  const waiting = useUpdateStore((s) => s.waiting);
+  if (!waiting) return null;
+  return (
+    <div className="update-banner" role="status">
+      <span>{t('update')}</span>
+      <button className="btn sm primary" onClick={() => useUpdateStore.getState().apply()}>
+        {t('updateBtn')}
+      </button>
+    </div>
+  );
+}
+
 function Loading() {
   return (
     <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
@@ -91,6 +106,7 @@ export default function App() {
           <Screen route={route} />
         </Suspense>
       </main>
+      {!full && <UpdateBanner />}
       <Toasts />
     </div>
   );

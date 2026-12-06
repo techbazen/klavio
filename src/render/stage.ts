@@ -64,6 +64,7 @@ export class Stage {
   private range = { low: 48, high: 84 };
   private kbTop = 0;
   private kbH = 0;
+  private bottomPad = 0;
   private staffTop = 0;
   private staffH = 0;
   private fallTop = 0;
@@ -153,7 +154,9 @@ export class Stage {
     const W = this.W;
     const H = this.H;
     this.kbH = Math.round(Math.min(230, Math.max(110, H * 0.25)));
-    this.kbTop = H - this.kbH;
+    // keep the keys clear of the Android bottom-edge gesture area (a "key bed" fills the gap)
+    this.bottomPad = H > 500 ? 16 : 8;
+    this.kbTop = H - this.kbH - this.bottomPad;
     const view = this.opts.view;
     if (view === 'staff') {
       this.staffTop = 8;
@@ -485,6 +488,11 @@ export class Stage {
       return { color: null, alpha: 0, pressed: false, ring: null };
     };
 
+    // key bed below the keys
+    ctx.fillStyle = '#100d14';
+    ctx.fillRect(0, top + H - 4, this.W, this.bottomPad + 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fillRect(0, top + H - 4, this.W, 1);
     // white keys
     for (const k of L.keys) {
       if (k.black) continue;

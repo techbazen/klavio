@@ -1,0 +1,126 @@
+rules_version = '2';
+
+// Klavio: every user owns exactly their own subtree users/{uid}/**. Nothing else is accessible.
+// Writes are type/size validated and may never replace a newer version of a record
+// (last-writer-wins on updatedAt, enforced server-side as a safety net for the sync engine).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // A write must not move a record's version clock backwards.
+    function notOlder(field) {
+      return resource == null
+        || !(field in resource.data)
+        || request.resource.data[field] >= resource.data[field];
+    }
+
+    function optStr(d, k, max) {
+      return !(k in d) || (d[k] is string && d[k].size() <= max);
+    }
+
+    function optBool(d, k) {
+      return !(k in d) || d[k] is bool;
+    }
+
+    function optNum(d, k) {
+      return !(k in d) || d[k] is number;
+    }
+
+    function validId(v) {
+      return v is string && v.size() > 0 && v.size() <= 300;
+    }
+
+    function validUser(d) {
+      return (!('settings' in d) || (d.settings is map && d.settings.size() <= 50))
+        && optNum(d, 'settingsUpdatedAt')
+        && notOlder('settingsUpdatedAt');
+    }
+
+    function validSong(d) {
+      return validId(d.id)
+        && d.updatedAt is number
+        && d.source is string && d.source.size() <= 32
+        && d.deleted is bool
+        && d.favorite is bool
+        && optBool(d, 'builtin')
+        && optNum(d, 'v')
+        && optStr(d, 'title', 500)
+        && optStr(d, 'artist', 500)
+        && optStr(d, 'meta', 600000)
+        && optStr(d, 'notesRev', 100)
+        && optNum(d, 'noteCount')
+        && optNum(d, 'chunks')
+        && (!('notes' in d) || d.notes == null || (d.notes is bytes && d.notes.size() <= 950000));
+    }
+
+    function validChunk(d) {
+      return d.n is int && d.n >= 0
+        && d.rev is string && d.rev.size() <= 100
+        && d.data is bytes && d.data.size() <= 950000;
+    }
+
+    function validProgress(d) {
+      return validId(d.songId)
+        && d.updatedAt is number
+        && d.best is list && d.best.size() <= 2000
+        && d.lastPlayedAt is number
+        && d.totalPracticeSec is number
+        && d.playCount is number
+        && optNum(d, 'v');
+    }
+
+    function validSession(d) {
+      return validId(d.id)
+        && validId(d.songId)
+        && d.startedAt is number
+        && d.durationSec is number
+        && d.updatedAt is number
+        && optStr(d, 'mode', 16)
+        && optStr(d, 'hands', 8)
+        && optNum(d, 'speed')
+        && optNum(d, 'accuracy')
+        && optNum(d, 'notesHit')
+        && optNum(d, 'notesTotal')
+        && optNum(d, 'v');
+    }
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validUser(request.resource.data);
+
+      match /songs/{songId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && validSong(request.resource.data)
+          && notOlder('updatedAt');
+
+        match /chunks/{chunkId} {
+          allow read, delete: if isOwner(uid);
+          allow create, update: if isOwner(uid) && validChunk(request.resource.data);
+        }
+      }
+
+      match /progress/{songId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && validProgress(request.resource.data)
+          && notOlder('updatedAt');
+      }
+
+      match /sessions/{sessionId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && validSession(request.resource.data)
+          && notOlder('updatedAt');
+      }
+    }
+
+    // Deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

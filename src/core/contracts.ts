@@ -124,6 +124,12 @@ export interface PracticeOptions {
   speed: number;
   /** Loop region in beats; null = whole song / play once. */
   loop: { startBeat: number; endBeat: number } | null;
+  /**
+   * Optional: finish (status 'finished' + 'finished' event) after this many passes through
+   * `loop` instead of looping forever. Use 1 to practise a section once and get a result.
+   * 0 / undefined = loop until stopped.
+   */
+  loopPasses?: number;
   /** When practising one hand, let the app play the other hand. */
   autoplayOtherHand: boolean;
   metronome: boolean;

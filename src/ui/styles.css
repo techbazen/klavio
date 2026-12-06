@@ -191,3 +191,9 @@ input[type='range']::-moz-range-thumb { width: 24px; height: 24px; border-radius
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
+
+.update-banner {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60; display: flex; align-items: center; gap: 14px;
+  padding: 10px 10px 10px 18px; border-radius: 16px; background: var(--ebony); color: #f7f2e7; box-shadow: var(--shadow-lg);
+  animation: pop 0.25s ease;
+}

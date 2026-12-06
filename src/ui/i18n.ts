@@ -14,8 +14,8 @@ export function useStrings<T extends Dict>(dicts: { nl: T; en: Partial<T> }) {
   return (key: keyof T & string, vars?: Record<string, string | number>) => fmt(dicts, lang, key, vars);
 }
 
-export function fmt<T extends Dict>(dicts: { nl: T; en: Partial<T> }, lang: Lang, key: keyof T & string, vars?: Record<string, string | number>) {
-  let s = (lang === 'en' ? dicts.en[key] : undefined) ?? dicts.nl[key] ?? key;
+export function fmt<T extends Dict>(dicts: { nl: T; en: Partial<T> }, lang: Lang, key: keyof T & string, vars?: Record<string, string | number>): string {
+  let s: string = (lang === 'en' ? dicts.en[key] : undefined) ?? dicts.nl[key] ?? key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
 }

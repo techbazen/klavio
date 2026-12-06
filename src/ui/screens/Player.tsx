@@ -21,8 +21,9 @@ import { useAppStore, type PlayConfig } from '../appStore';
 import { Modal, Segmented } from '../components/common';
 import { repo, useSong } from '../data';
 import { useStrings } from '../i18n';
-import { navigate, useRouter } from '../router';
+import { navigate, setLeaveGuard, useRouter } from '../router';
 import { getInputService } from '../services/input';
+import { debugHook } from '../debugHook';
 import { PlayerController, type HudState } from './player/controller';
 import './player/player.css';
 
@@ -203,7 +204,8 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
     const ctrl = new PlayerController({
       canvas: cv,
       song: arranged,
-      opts: config.opts,
+      // A learning-path step over a section is played once and scored; a hand-made loop repeats.
+      opts: { ...config.opts, loopPasses: config.opts.loopPasses ?? (config.stepKey && config.opts.loop ? 1 : 0) },
       settings,
       view,
       onHud: setHud,
@@ -214,6 +216,7 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
       onJudgement: (j) => judgements.current.push(j),
     });
     ctrlRef.current = ctrl;
+    debugHook.player = ctrl;
     const svc = getInputService();
     void svc.ensureStarted(settings);
     const offStatus = svc.onStatus((s) => setInputLabel(s.midiName ? t('inputMidi', { name: s.midiName }) : s.mic ? t('inputMic') : t('inputTouch')));
@@ -225,6 +228,8 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
       void logPartial(ctrl);
       ctrl.destroy();
       ctrlRef.current = null;
+      if (debugHook.player === ctrl) delete debugHook.player;
+      getInputService().stopMic();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -232,6 +237,21 @@ function PlayerRun({ song, arranged, config, t, onConfig }: { song: Song; arrang
   useEffect(() => {
     ctrlRef.current?.applySettings(settings);
   }, [settings]);
+
+  // Android back gesture while playing: pause and show the menu instead of leaving.
+  useEffect(() => {
+    setLeaveGuard(() => {
+      const c = ctrlRef.current;
+      const st = c?.engine.status;
+      if (c && (st === 'playing' || st === 'waiting' || st === 'countin')) {
+        c.pause();
+        setPaused(true);
+        return false;
+      }
+      return true;
+    });
+    return () => setLeaveGuard(null);
+  }, []);
 
   // Pause on Android back gesture / escape is handled by router; space toggles pause on keyboards
   useEffect(() => {

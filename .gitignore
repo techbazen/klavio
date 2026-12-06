@@ -6,3 +6,4 @@ dist
 !.env.example
 test-results
 screenshots-tmp
+tests/e2e/shots/

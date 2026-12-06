@@ -10,7 +10,7 @@ export default defineConfig({
     react(),
     !preview &&
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         injectRegister: null,
         filename: 'sw.js',
         includeAssets: ['icons/*.png', 'icons/*.svg'],

@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "build:preview": "tsc -b && PREVIEW=1 vite build",
+    "e2e": "node tests/e2e/tablet.mjs"
   },
   "dependencies": {
     "@fontsource-variable/lexend": "^5.3.1",
@@ -20,14 +22,14 @@
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.0",
+    "fake-indexeddb": "^6.2.9"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "fake-indexeddb": "^6.2.9",
     "jsdom": "^31.0.1",
     "mpg123-decoder": "^1.0.3",
     "typescript": "^5.9.3",

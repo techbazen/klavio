@@ -2,7 +2,7 @@ import type { EngineStatus, EngineSummary, JudgementEvent, PracticeOptions } fro
 import { DEFAULT_PRACTICE_OPTIONS } from '../../../core/contracts';
 import type { AppSettings, Hand, InputNoteEvent, Song } from '../../../core/types';
 import { getAudioEngine } from '../../../audio/engine';
-import { PracticeEngine } from '../../../practice/engine';
+import { PracticeEngine, type AutoCancelEvent } from '../../../practice/engine';
 import { Stage, type StageView } from '../../../render/stage';
 import { getInputService } from '../../services/input';
 
@@ -156,6 +156,16 @@ export class PlayerController {
         getInputService().guardPlayback(a.midi, until);
       }),
       e.on('metronome', (m: { accent: boolean; atSec: number }) => audio.clickPerf(m.accent, m.atSec)),
+      e.on('autoCancel', (c: AutoCancelEvent) => {
+        if (c.silence) {
+          // pause / seek / hands or mode change: everything the engine played stops now
+          audio.allNotesOff();
+          this.autoUntil.clear();
+        } else {
+          // speed change: only the withdrawn future notes / clicks (they are re-emitted re-timed)
+          audio.cancelScheduledPerf(c.fromSec, { midis: c.notes.map((n) => n.midi), clicks: c.clicks > 0 });
+        }
+      }),
       e.on('status', (s: EngineStatus) => {
         if (s === 'waiting') {
           this.waitingSince = performance.now();
