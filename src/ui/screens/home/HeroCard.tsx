@@ -3,7 +3,7 @@ import { Cover, ProgressRing, Stars } from '../../components/common';
 import { useLang, useStrings } from '../../i18n';
 import { navigate } from '../../router';
 import { HandsBadge, ModeBadge, TempoBadge } from './badges';
-import { MASTERED, playStep, playWholeSong, stepTitle, type SongInsight } from './library';
+import { MASTERED, playStep, playWholeSong, stepTitle, type SongInsight } from './insights';
 import './home.css';
 
 const STR = {

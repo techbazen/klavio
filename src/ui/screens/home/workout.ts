@@ -1,7 +1,7 @@
 import type { PracticeSessionLog, StepResult } from '../../../core/types';
 import { effectiveStars } from '../../../practice/path';
 import { dayKey, startOfDay } from './dates';
-import type { SongInsight, StepInfo } from './library';
+import type { SongInsight, StepInfo } from './insights';
 
 export interface WorkoutItem {
   insight: SongInsight;

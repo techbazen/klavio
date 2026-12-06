@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLang, useStrings } from '../../i18n';
 import { navigate } from '../../router';
 import { useLibraryView, type LibFilter, type LibSort } from './homeStore';
-import { MASTERED, searchable, type SongInsight } from './library';
+import { MASTERED, searchable, type SongInsight } from './insights';
 import { SongCard, SongCardSkeleton } from './SongCard';
 import './home.css';
 

@@ -1,5 +1,5 @@
 import type { PracticeSessionLog, Song, SongProgress } from '../../../core/types';
-import { MASTERED, type SongInsight } from '../home/library';
+import { MASTERED, type SongInsight } from '../home/insights';
 import type { StatsView } from '../home/stats';
 
 export type AchievementId =

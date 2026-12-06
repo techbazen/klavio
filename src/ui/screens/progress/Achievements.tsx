@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { useLang, useStrings } from '../../i18n';
-import type { Achievement, AchievementId } from './achievements';
+import type { Achievement, AchievementId } from './achievementRules';
 import './progress.css';
 
 const STR = {

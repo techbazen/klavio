@@ -2,7 +2,7 @@ import { Check, Dumbbell, Play } from 'lucide-react';
 import { Cover, Stars } from '../../components/common';
 import { useLang, useStrings } from '../../i18n';
 import { HandsBadge } from './badges';
-import { playStep, stepTitle } from './library';
+import { playStep, stepTitle } from './insights';
 import type { WorkoutItem } from './workout';
 import './home.css';
 

@@ -6,7 +6,7 @@ import { useStrings } from '../i18n';
 import { HeroSkeleton, ContinueHero, WelcomeHero } from './home/HeroCard';
 import { HomeHeader } from './home/HomeHeader';
 import { Library } from './home/Library';
-import { computeInsight, useAllProgress, useSessions, visibleSongs, type SongInsight } from './home/library';
+import { computeInsight, useAllProgress, useSessions, visibleSongs, type SongInsight } from './home/insights';
 import { computeStatsView } from './home/stats';
 import { WorkoutCard } from './home/WorkoutCard';
 import { buildWorkout, storeWorkout } from './home/workout';

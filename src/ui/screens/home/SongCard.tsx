@@ -4,7 +4,7 @@ import { Cover, DifficultyDots, ProgressRing, Stars, formatDuration } from '../.
 import { useStrings } from '../../i18n';
 import { navigate } from '../../router';
 import { SongHandsBadges } from './badges';
-import { MASTERED, type SongInsight } from './library';
+import { MASTERED, type SongInsight } from './insights';
 import './home.css';
 
 const STR = {
