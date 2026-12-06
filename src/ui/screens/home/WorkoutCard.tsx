@@ -57,7 +57,7 @@ export function WorkoutCard({ items }: { items: WorkoutItem[] }) {
               <button
                 type="button"
                 className={`hm-workout-item ${it.done ? 'done' : ''}`}
-                onClick={() => playStep(it.insight.song.id, it.step, lang)}
+                onClick={() => playStep(it.insight.song, it.step, lang)}
                 aria-label={it.done ? t('doneAria', { step: name, song: it.insight.song.title }) : t('practise', { step: name, song: it.insight.song.title })}
               >
                 <Cover song={it.insight.song} w={160} h={110} className="hm-workout-cover" />

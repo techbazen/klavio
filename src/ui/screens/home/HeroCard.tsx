@@ -59,8 +59,8 @@ export function ContinueHero({ insight }: { insight: SongInsight }) {
   const artist = song.artist?.trim() || t('unknownArtist');
 
   const start = () => {
-    if (next) playStep(song.id, next, lang);
-    else playWholeSong(song.id, song.title);
+    if (next) playStep(song, next, lang);
+    else playWholeSong(insight);
   };
 
   return (
@@ -135,7 +135,7 @@ export function WelcomeHero({ starter }: { starter: SongInsight | undefined }) {
 
   const start = () => {
     if (!starter) return;
-    if (starter.next) playStep(starter.song.id, starter.next, lang);
+    if (starter.next) playStep(starter.song, starter.next, lang);
     else navigate({ name: 'song', id: starter.song.id });
   };
 

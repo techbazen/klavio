@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLang, useStrings } from '../../i18n';
 import { capitalize, dayKey } from '../home/dates';
-import { lastDays } from '../home/stats';
+import { lastDays, minutesLabel } from '../home/stats';
 import './progress.css';
 
 const STR = {
@@ -45,21 +45,21 @@ export function DailyMinutesChart({ days, goalMin, now }: { days: Record<string,
   const data = useMemo(
     () =>
       lastDays(DAYS, now).map((date, i) => {
-        const min = Math.round(days[dayKey(date)] ?? 0);
-        return { date, min, today: i === DAYS - 1 };
+        const min = Math.max(0, days[dayKey(date)] ?? 0);
+        return { date, min, label: minutesLabel(min), today: i === DAYS - 1 };
       }),
     [days, now],
   );
   const max = niceMax(Math.max(goal * 1.25, ...data.map((d) => d.min)));
   const peak = data.reduce((best, d, i) => (d.min > data[best].min ? i : best), 0);
-  const avg = Math.round(data.reduce((s, d) => s + d.min, 0) / DAYS);
-  const todayMin = data[DAYS - 1].min;
+  const avg = minutesLabel(data.reduce((s, d) => s + d.min, 0) / DAYS);
+  const today = data[DAYS - 1];
 
   const longFmt = useMemo(() => new Intl.DateTimeFormat(lang, { weekday: 'long', day: 'numeric', month: 'long' }), [lang]);
   const wdFmt = useMemo(() => new Intl.DateTimeFormat(lang, { weekday: 'narrow' }), [lang]);
   const label = (i: number) => {
     const d = data[i];
-    const base = t('bar', { date: capitalize(longFmt.format(d.date)), m: d.min });
+    const base = t('bar', { date: capitalize(longFmt.format(d.date)), m: d.label });
     return d.min >= goal ? `${base} · ${t('goalMet')}` : base;
   };
 
@@ -75,7 +75,7 @@ export function DailyMinutesChart({ days, goalMin, now }: { days: Record<string,
         <span className="pg-bars-legend">
           <span className="pg-goal-key" aria-hidden="true" />
           {t('goal', { n: goal })}
-          <span className={`badge ${todayMin >= goal ? 'brass' : 'felt'} num`}>{t('todayMin', { n: todayMin })}</span>
+          <span className={`badge ${today.min >= goal ? 'brass' : 'felt'} num`}>{t('todayMin', { n: today.label })}</span>
         </span>
       </div>
 
@@ -83,13 +83,14 @@ export function DailyMinutesChart({ days, goalMin, now }: { days: Record<string,
         <div className="pg-bars-plot">
           <div className="pg-bars-goal" style={{ bottom: `${(goal / max) * 100}%` }} aria-hidden="true" />
           {data.map((d, i) => {
-            const h = (d.min / max) * 100;
+            // a short first practice still gets a visible sliver
+            const h = d.min > 0 ? Math.max(2.5, (d.min / max) * 100) : 0;
             const showVal = d.min > 0 && (d.today || i === peak) && sel !== i;
             return (
               <button
                 key={i}
                 type="button"
-                className={`pg-bar-col ${d.today ? 'today' : ''} ${sel === i ? 'sel' : ''}`}
+                className={`pg-bar-col ${d.today ? 'today' : ''} ${d.min >= goal ? 'met' : ''} ${sel === i ? 'sel' : ''}`}
                 aria-label={label(i)}
                 onPointerEnter={(e) => e.pointerType === 'mouse' && setSel(i)}
                 onFocus={() => setSel(i)}
@@ -99,12 +100,12 @@ export function DailyMinutesChart({ days, goalMin, now }: { days: Record<string,
                 {d.min > 0 && <span className="pg-bar" style={{ height: `${h}%`, animationDelay: `${i * 30}ms` }} />}
                 {showVal && (
                   <span className="pg-bar-val num" style={{ bottom: `${h}%` }} aria-hidden="true">
-                    {d.min}
+                    {d.label}
                   </span>
                 )}
                 {sel === i && (
                   <span className={`pg-bar-tip ${i < 3 ? 'start' : i > DAYS - 4 ? 'end' : ''}`} style={{ bottom: `${Math.min(h, 82)}%` }} aria-hidden="true">
-                    <strong className="num">{d.min} min</strong>
+                    <strong className="num">{d.label} min</strong>
                     <span>{capitalize(longFmt.format(d.date))}</span>
                   </span>
                 )}
@@ -134,7 +135,7 @@ export function DailyMinutesChart({ days, goalMin, now }: { days: Record<string,
           {data.map((d, i) => (
             <tr key={i}>
               <td>{capitalize(longFmt.format(d.date))}</td>
-              <td>{d.min}</td>
+              <td>{d.label}</td>
             </tr>
           ))}
         </tbody>

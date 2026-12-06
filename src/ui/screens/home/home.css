@@ -127,7 +127,16 @@
 .hm-hero-skel { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); animation: none; }
 .hm-hero-skel .hm-hero-cover { aspect-ratio: 560 / 380; box-shadow: none; }
 
+/* stacked: the cover becomes a banner (narrow hero, and portrait tablets where the full-width
+   hero would otherwise squeeze its text column next to a 440px cover) */
 @container hmhero (max-width: 620px) {
+  .hm-hero, .hm-top:not(.with-side) .hm-hero { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
+  .hm-hero-cover { max-height: 200px; }
+  .hm-hero-cover img { object-position: center 70%; }
+  .hm-hero-actions { margin-left: 0; width: 100%; }
+  .hm-hero-actions .btn { flex: 1 1 auto; }
+}
+@media (max-width: 900px) {
   .hm-hero, .hm-top:not(.with-side) .hm-hero { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
   .hm-hero-cover { max-height: 200px; }
   .hm-hero-cover img { object-position: center 70%; }
@@ -155,7 +164,10 @@
 .hm-workout-item:active { transform: scale(0.98); }
 .hm-workout-cover { width: 76px; border-radius: 10px; flex: none; }
 .hm-workout-text { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.hm-workout-text strong { font-size: 15px; font-weight: 650; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-workout-text strong {
+  font-size: 15px; font-weight: 650; line-height: 1.25; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
 .hm-workout-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-workout-item.done .hm-workout-text strong { color: var(--ink-2); }
 .hm-workout-go {
@@ -177,7 +189,15 @@
   display: grid; place-items: center; color: var(--ink-2);
 }
 .hm-sort button { min-height: 44px; }
-.hm-chips { flex-wrap: nowrap; overflow-x: auto; padding: 4px 3px 8px; margin: 0 -3px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.hm-chips {
+  flex-wrap: nowrap; overflow-x: auto; padding: 4px 3px 8px; margin: 0 -3px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity; scroll-padding-inline: 3px;
+}
+.hm-chips .chip { scroll-snap-align: start; }
+/* when the filters do not fit (portrait), fade the cut-off edge so it reads as "swipe for more" */
+.hm-chips.more-end { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
+.hm-chips.more-start { -webkit-mask-image: linear-gradient(90deg, transparent, #000 56px); mask-image: linear-gradient(90deg, transparent, #000 56px); }
+.hm-chips.more-start.more-end { -webkit-mask-image: linear-gradient(90deg, transparent, #000 56px, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, transparent, #000 56px, #000 calc(100% - 56px), transparent); }
 .hm-chips::-webkit-scrollbar { display: none; }
 .hm-chips .chip { min-height: 46px; flex: none; padding: 0 14px 0 18px; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
 .hm-chip-count {
@@ -215,10 +235,15 @@
   box-shadow: 0 4px 12px rgba(192, 40, 63, 0.3);
 }
 .hm-card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
-.hm-card-title { font-size: 17px; font-weight: 650; line-height: 1.25; padding-right: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-card-title {
+  font-size: 17px; font-weight: 650; line-height: 1.25; padding-right: 58px; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
 .hm-card-artist { padding-right: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; margin-top: 8px; flex-wrap: wrap; min-height: 22px; }
 .hm-card-meta:last-child { justify-content: flex-start; }
+/* titles may wrap to two lines: keep the meta rows of a grid row aligned at the bottom */
+.hm-card-artist + .hm-card-meta { margin-top: auto; padding-top: 8px; }
 .hm-fav {
   position: absolute; top: 8px; right: 8px; z-index: 2; width: 48px; height: 48px;
   display: grid; place-items: center; border: 0; border-radius: 50%; color: #fff;

@@ -2,7 +2,7 @@ import { Clock, Copy, EighthNote, EighthNotes, Heart, KeyboardMusic, Metronome, 
 import type { ReactNode } from 'react';
 import type { Song } from '../../../core/types';
 import { Cover, DifficultyDots, ProgressRing, formatDuration } from '../../components/common';
-import { initialBpm, keyLabel, levelKey, songSeconds, sourceKey } from './helpers';
+import { initialBpm, keyLabel, levelKey, mainTimeSig, songSeconds, sourceKey } from './helpers';
 import type { SongStrings } from './strings';
 
 export type CtaKind = 'start' | 'continue' | 'perform';
@@ -21,7 +21,7 @@ interface HeroProps {
 
 export function Hero({ song, t, mastery, favorite, favBusy, cta, onCta, onFavorite, onEdit }: HeroProps) {
   const builtin = song.source === 'builtin';
-  const ts = song.timeSigs?.[0];
+  const ts = mainTimeSig(song);
   let right = 0;
   for (const n of song.notes) if (n.hand === 'R') right++;
   const left = song.notes.length - right;

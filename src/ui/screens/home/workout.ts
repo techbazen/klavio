@@ -1,4 +1,5 @@
 import type { PracticeSessionLog, StepResult } from '../../../core/types';
+import { effectiveStars } from '../../../practice/path';
 import { dayKey, startOfDay } from './dates';
 import type { SongInsight, StepInfo } from './library';
 
@@ -46,7 +47,9 @@ function freshPicks(insights: SongInsight[]): { insight: SongInsight; step: Step
     if (!best) continue;
     for (const step of ins.steps) {
       const r = best[step.key];
-      if (r && r.stars < 3) weak.push({ insight: ins, step, score: r.stars + r.accuracy });
+      // a step a harder one already covers with 3 stars (e.g. after mastering the whole song)
+      // is not a weak spot any more
+      if (r && r.stars < 3 && effectiveStars(ins.steps, step, ins.progress) < 3) weak.push({ insight: ins, step, score: r.stars + r.accuracy });
     }
   }
   weak.sort((a, b) => a.score - b.score || b.insight.lastPlayedAt - a.insight.lastPlayedAt);

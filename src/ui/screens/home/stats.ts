@@ -187,10 +187,20 @@ export function computeStatsView(raw: unknown, sessions: readonly PracticeSessio
   };
 }
 
-/** "45 min", "2 u 05 min" / "2 h 05 min". */
+/**
+ * Whole minutes for display, rounded DOWN so a shown "10/10 min" really means the goal is met;
+ * a short first practice shows "<1" instead of a discouraging "0".
+ */
+export function minutesLabel(min: number): string {
+  if (!(min > 0)) return '0';
+  if (min < 1) return '<1';
+  return String(Math.floor(min + 1e-6));
+}
+
+/** "<1 min", "45 min", "2 u 05 min" / "2 h 05 min". */
 export function formatPracticeTime(totalSec: number, lang: 'nl' | 'en'): string {
-  const totalMin = Math.round(totalSec / 60);
-  if (totalMin < 60) return `${totalMin} min`;
+  const totalMin = Math.floor(Math.max(0, totalSec) / 60 + 1e-6);
+  if (totalMin < 60) return `${minutesLabel(totalSec / 60)} min`;
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   const hu = lang === 'en' ? 'h' : 'u';

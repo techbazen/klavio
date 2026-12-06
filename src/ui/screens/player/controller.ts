@@ -157,7 +157,7 @@ export class PlayerController {
         // tell the microphone not to mistake our own playback for the user
         const until = (a.atSec + Math.min(a.durationSec, 1.2)) * 1000 + 150;
         this.autoUntil.set(a.midi, Math.max(this.autoUntil.get(a.midi) ?? 0, until));
-        getInputService().guardPlayback(a.midi, until);
+        getInputService().guardPlayback(a.midi, until, a.atSec * 1000);
       }),
       e.on('metronome', (m: { accent: boolean; atSec: number }) => audio.clickPerf(m.accent, m.atSec)),
       e.on('autoCancel', (c: AutoCancelEvent) => {
@@ -181,6 +181,7 @@ export class PlayerController {
       e.on('finished', (sum: EngineSummary) => {
         this.releaseWakeLock();
         audio.allNotesOff();
+        if (sum.stars > 0) getInputService().ignoreMicFor(1600);
         if (sum.stars === 3) audio.sfx('star');
         else if (sum.stars > 0) audio.sfx('success');
         this.init.onFinished(sum);
@@ -313,6 +314,11 @@ export class PlayerController {
     if (!force && now - this.lastHudPush < 100) return;
     this.lastHudPush = now;
     this.init.onHud({ ...this.hud, opts: { ...this.hud.opts } });
+  }
+
+  /** The app's audio engine (exposed for diagnostics and the e2e tests). */
+  get audio() {
+    return getAudioEngine();
   }
 
   /** Practice seconds accumulated (for logging). */

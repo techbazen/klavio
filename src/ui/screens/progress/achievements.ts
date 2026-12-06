@@ -69,7 +69,8 @@ export function computeAchievements({ songs, progress, insights, sessions, stats
     b('firstSession', sessionCount, 1),
     b('threeStars', threeStars ? 1 : 0, 1),
     b('bothHands', bothHands ? 1 : 0, 1),
-    b('dailyGoal', Math.round(stats.bestDayMinutes), goal),
+    // floor, like every minute shown: 9.6 minutes is not a 10-minute goal yet
+    b('dailyGoal', Math.floor(stats.bestDayMinutes + 1e-6), goal),
     b('fiveDays', stats.longestDayStreak, 5),
     b('fullTempo', fullTempo ? 1 : 0, 1),
     b('firstMastered', Math.round(bestMastery * 100), Math.round(MASTERED * 100)),

@@ -1,6 +1,7 @@
 import { useMemo, useState, type PointerEvent } from 'react';
 import { useLang, useStrings } from '../../i18n';
 import { addDays, capitalize, dayKey, startOfDay, startOfWeek } from '../home/dates';
+import { minutesLabel } from '../home/stats';
 import './progress.css';
 
 const STR = {
@@ -100,7 +101,7 @@ export function PracticeHeatmap({ days, goalMin, now }: { days: Record<string, n
   const describe = (c: Cell) => {
     const date = capitalize(dayFmt.format(c.date));
     if (!(c.min > 0)) return t('dayNone', { date });
-    const base = t('dayMin', { date, m: Math.round(c.min) });
+    const base = t('dayMin', { date, m: minutesLabel(c.min) });
     return c.min >= goal ? `${base} · ${t('goalMet')}` : base;
   };
 
@@ -167,7 +168,7 @@ export function PracticeHeatmap({ days, goalMin, now }: { days: Record<string, n
           {tableRows.map((c) => (
             <tr key={c.key}>
               <td>{capitalize(dayFmt.format(c.date))}</td>
-              <td>{Math.round(c.min)}</td>
+              <td>{minutesLabel(c.min)}</td>
             </tr>
           ))}
         </tbody>

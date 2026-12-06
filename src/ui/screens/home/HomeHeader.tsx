@@ -3,7 +3,7 @@ import { ProgressRing } from '../../components/common';
 import { useStrings } from '../../i18n';
 import { navigate } from '../../router';
 import { dayPart } from './dates';
-import type { StatsView } from './stats';
+import { minutesLabel, type StatsView } from './stats';
 
 const STR = {
   nl: {
@@ -49,12 +49,12 @@ const STR = {
 export function HomeHeader({ stats, goalMin, loading }: { stats: StatsView; goalMin: number; loading: boolean }) {
   const t = useStrings(STR);
   const goal = Math.max(1, goalMin);
-  const today = Math.round(stats.minutesToday);
+  const today = Math.max(0, stats.minutesToday);
   const streak = stats.weekStreak;
 
   let sub = t('subStart');
   if (today >= goal) sub = t('subGoalMet');
-  else if (today > 0) sub = t('subAlmost', { n: goal - today });
+  else if (today > 0) sub = t('subAlmost', { n: Math.max(1, Math.ceil(goal - today - 1e-6)) });
   else if (streak > 0 && !stats.practicedThisWeek) sub = streak === 1 ? t('subKeepStreak1') : t('subKeepStreak', { n: streak });
 
   return (
@@ -123,19 +123,20 @@ function StreakPill({ stats }: { stats: StatsView }) {
 function GoalPill({ today, goal }: { today: number; goal: number }) {
   const t = useStrings(STR);
   const met = today >= goal;
+  const shown = minutesLabel(today);
   return (
     <button
       type="button"
       className={`hm-pill hm-goal ${met ? 'met' : ''}`}
       onClick={() => navigate({ name: 'progress' })}
-      aria-label={t('goalAria', { m: today, g: goal })}
+      aria-label={t('goalAria', { m: shown, g: goal })}
     >
-      <ProgressRing value={today / goal} size={40} stroke={5} color={met ? 'var(--brass)' : 'var(--felt)'}>
+      <ProgressRing value={Math.max(today / goal, today > 0 ? 0.04 : 0)} size={40} stroke={5} color={met ? 'var(--brass)' : 'var(--felt)'}>
         {met ? <Check size={18} strokeWidth={3} color="var(--brass-deep)" aria-hidden="true" /> : null}
       </ProgressRing>
       <span className="hm-pill-text">
         <strong className="hm-pill-num">
-          {today}
+          {shown}
           <span className="hm-pill-of">/{goal} min</span>
         </strong>
         <span className="hm-pill-label">{t('today')}</span>

@@ -93,7 +93,7 @@ export const STR = {
     performDesc: 'Volle snelheid, beide handen, zonder hulp. Hier verdien je je sterren.',
     listenDesc: 'Hoor en zie hoe het klinkt.',
     best: 'Jouw beste',
-    notTried: 'Nog niet geprobeerd',
+    notTried: 'Hele nummer: nog geen sterren',
 
     hands: 'Handen',
     left: 'Links',
@@ -238,7 +238,7 @@ export const STR = {
     performDesc: 'Full tempo, both hands, no hints. This is where you earn your stars.',
     listenDesc: 'Hear and see how it sounds.',
     best: 'Your best',
-    notTried: 'Not tried yet',
+    notTried: 'Whole song: no stars yet',
 
     hands: 'Hands',
     left: 'Left',

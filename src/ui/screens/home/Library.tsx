@@ -1,5 +1,5 @@
 import { ArrowDownAZ, Clock, Gauge, Heart, Library as LibraryIcon, Music, Plus, Search, SearchX, Trophy, X } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLang, useStrings } from '../../i18n';
 import { navigate } from '../../router';
 import { useLibraryView, type LibFilter, type LibSort } from './homeStore';
@@ -19,7 +19,8 @@ const STR = {
     imports: 'Mijn imports',
     builtin: 'Ingebouwd',
     filters: 'Filter nummers',
-    search: 'Zoek op titel of artiest',
+    search: 'Zoek een nummer',
+    searchAria: 'Zoek op titel of artiest',
     clear: 'Zoekopdracht wissen',
     sortLabel: 'Sorteer',
     recent: 'Recent',
@@ -54,7 +55,8 @@ const STR = {
     imports: 'My imports',
     builtin: 'Built-in',
     filters: 'Filter songs',
-    search: 'Search title or artist',
+    search: 'Search songs',
+    searchAria: 'Search by title or artist',
     clear: 'Clear search',
     sortLabel: 'Sort',
     recent: 'Recent',
@@ -140,6 +142,7 @@ export function Library({
   ];
 
   const total = insights?.length ?? 0;
+  const { ref: chipsRef, edges } = useScrollEdges<HTMLDivElement>();
 
   return (
     <section className="hm-lib" aria-labelledby="hm-lib-title">
@@ -157,7 +160,7 @@ export function Library({
               inputMode="search"
               enterKeyHint="search"
               placeholder={t('search')}
-              aria-label={t('search')}
+              aria-label={t('searchAria')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
@@ -179,7 +182,7 @@ export function Library({
         </div>
       </div>
 
-      <div className="chips hm-chips" role="group" aria-label={t('filters')}>
+      <div ref={chipsRef} className={`chips hm-chips ${edges.start ? 'more-start' : ''} ${edges.end ? 'more-end' : ''}`} role="group" aria-label={t('filters')}>
         {FILTERS.map((f) => (
           <button key={f} type="button" className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
             {t(f)}
@@ -211,6 +214,32 @@ export function Library({
       )}
     </section>
   );
+}
+
+/** Which ends of a horizontal scroller have hidden content (drives the edge fades). */
+function useScrollEdges<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      const start = el.scrollLeft > 2;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((p) => (p.start === start && p.end === end ? p : { start, end }));
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    // chips grow when their counts appear
+    for (const child of Array.from(el.children)) ro?.observe(child);
+    return () => {
+      el.removeEventListener('scroll', update);
+      ro?.disconnect();
+    };
+  }, []);
+  return { ref, edges };
 }
 
 function LibraryEmpty({

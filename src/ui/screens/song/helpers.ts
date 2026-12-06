@@ -10,7 +10,7 @@ import type { SongStrings, StrKey } from './strings';
  */
 export interface PathStep {
   key: string;
-  sectionId?: string | null;
+  sectionId: string | null;
   title: string;
   titleEn: string;
   hands: HandsSel;
@@ -112,6 +112,54 @@ export function freeStepKey(path: PathStep[], song: Song, mode: CardMode, hands:
   return path.some((s) => s.key === key) ? null : key;
 }
 
+// ------------------------------------------------------------------ starting a path step
+
+/** The fields of a path step needed to start it (LearningStep fits; so does Home's StepInfo). */
+export interface StartableStep {
+  key: string;
+  sectionId: string | null;
+  title: string;
+  titleEn?: string;
+  hands: HandsSel;
+  mode: PracticeMode;
+  speed: number;
+  range?: Range | null;
+}
+
+/**
+ * Player config for a learning-path step, the same wherever it is started (song page, Home hero,
+ * daily workout): the step's mode/hands/tempo/section plus the song's own practice preferences
+ * (version, metronome, auto-play of the other hand).
+ */
+export function stepPlayConfig(song: Song, step: StartableStep, prefs: Prefs, lang: 'nl' | 'en'): PlayConfig {
+  const whole = !step.range || isWholeSongStep({ ...step, titleEn: step.titleEn ?? step.title, range: step.range }, song);
+  return {
+    songId: song.id,
+    stepKey: step.key,
+    opts: {
+      mode: step.mode,
+      hands: step.hands,
+      speed: step.speed,
+      metronome: prefs.metronome,
+      autoplayOtherHand: step.hands !== 'both' && prefs.autoplayOtherHand,
+      loop: whole || !step.range ? null : { startBeat: step.range.startBeat, endBeat: step.range.endBeat },
+    },
+    arrangement: prefs.arrangement,
+    stepTitle: lang === 'en' && step.titleEn ? step.titleEn : step.title,
+  };
+}
+
+/** Player config for "Optreden": the whole song, both hands, full tempo, credited to the perform step. */
+export function performPlayConfig(song: Song, path: PathStep[], prefs: Prefs, title: string): PlayConfig {
+  return {
+    songId: song.id,
+    stepKey: performKey(path, song),
+    opts: { mode: 'play', hands: 'both', speed: 1, metronome: prefs.metronome, autoplayOtherHand: false, loop: null },
+    arrangement: prefs.arrangement,
+    stepTitle: title,
+  };
+}
+
 // ------------------------------------------------------------------ practice prefs (per song)
 
 export interface Prefs {
@@ -192,6 +240,26 @@ export function keyLabel(song: Song, t: SongStrings): string {
   return t('keyMajor', { k: KEY_NAMES_MAJOR[fifths] });
 }
 
+/**
+ * The time signature that covers most of the song. A pickup bar is often stored as its own short
+ * signature at beat 0 (Für Elise: 1/8 then 3/8), which must not be shown as "the" metre.
+ */
+export function mainTimeSig(song: Song): { num: number; den: number } | null {
+  const sigs = (song.timeSigs ?? []).filter((x) => x && x.num > 0 && x.den > 0).sort((a, b) => a.beat - b.beat);
+  if (!sigs.length) return null;
+  const end = Math.max(song.lengthBeats || 0, sigs[sigs.length - 1].beat);
+  let best = sigs[0];
+  let bestSpan = -1;
+  sigs.forEach((x, i) => {
+    const span = (i + 1 < sigs.length ? sigs[i + 1].beat : end) - x.beat;
+    if (span > bestSpan + 1e-6) {
+      best = x;
+      bestSpan = span;
+    }
+  });
+  return { num: best.num, den: best.den };
+}
+
 export function initialBpm(song: Song): number {
   return Math.round(song.tempos?.[0]?.bpm ?? 120);
 }
@@ -233,9 +301,10 @@ export function stepModeKey(m: PracticeMode): StrKey {
 export function formatPracticeTime(sec: number, t: SongStrings): string {
   const s = Math.max(0, Math.round(sec));
   if (s < 60) return t('sec', { n: s });
-  const totalMin = Math.round(s / 60);
+  // whole minutes rounded down, as on the Progress screen
+  const totalMin = Math.floor(s / 60);
   if (totalMin < 60) return t('min', { n: totalMin });
-  return t('hMin', { h: Math.floor(totalMin / 60), m: totalMin % 60 });
+  return t('hMin', { h: Math.floor(totalMin / 60), m: String(totalMin % 60).padStart(2, '0') });
 }
 
 export function relativeDay(ts: number, t: SongStrings, now = Date.now()): string {

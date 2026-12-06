@@ -84,8 +84,11 @@
   transform-origin: bottom; animation: pg-grow 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   transition: background 0.15s ease;
 }
+/* days that reached the goal use the heat-map green, so both charts read the same */
+.pg-bar-col.met .pg-bar { background: #2fb36c; }
 .pg-bar-col.today .pg-bar { background: var(--felt); }
-.pg-bar-col.sel:not(.today) .pg-bar { background: var(--ink-3); }
+.pg-bar-col.sel:not(.today):not(.met) .pg-bar { background: var(--ink-3); }
+.pg-bar-col.sel.met:not(.today) .pg-bar { background: #187a4b; }
 .pg-bar-col.sel.today .pg-bar { background: var(--felt-deep); }
 .pg-bar-val { position: absolute; left: 0; right: 0; margin-bottom: 4px; text-align: center; font-size: 12px; font-weight: 700; color: var(--ink); pointer-events: none; }
 .pg-bar-tip {
@@ -165,7 +168,8 @@
 @media (max-width: 1000px) {
   .pg-session { grid-template-columns: 72px minmax(0, 1fr) 200px 120px 52px 20px; }
 }
-@media (max-width: 760px) {
+/* Portrait tablet (800 wide) too: the one-row grid left the song title only ~70px. */
+@media (max-width: 900px) {
   .pg-session {
     grid-template-columns: 64px minmax(0, 1fr) auto;
     grid-template-areas: 'cover main dur' 'cover badges score';
@@ -174,6 +178,8 @@
   .pg-session-cover { width: 64px; }
   .pg-session-chev { display: none; }
   .pg-session-score { flex-direction: row; align-items: center; gap: 8px; justify-self: end; }
+}
+@media (max-width: 760px) {
   .pg-kpi-value { font-size: 26px; }
 }
 @media (max-width: 460px) {

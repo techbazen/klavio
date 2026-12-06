@@ -1,8 +1,9 @@
 import { CircleExclamationPoint, Flag, GraduationCap, Headphones, Play, Trophy } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { PracticeMode, Song, SongProgress } from '../../../core/types';
+import { effectiveStars } from '../../../practice/path';
 import { ProgressRing, Stars } from '../../components/common';
-import { handsShort, sectionLabel, starsOf, stepModeKey, type PathStep } from './helpers';
+import { handsShort, sectionLabel, stepModeKey, type PathStep } from './helpers';
 import type { SongStrings } from './strings';
 
 // Map geometry (CSS px). The map scrolls horizontally, so it works from phones to tablets.
@@ -83,7 +84,9 @@ export function LearningPath({ song, path, progress, nextKey, mastery, error, la
         };
         groups.push(g);
       }
-      const stars = starsOf(progress, step.key);
+      // Same rule as the recommended step and the mastery ring: a harder step that covers this
+      // one (e.g. both hands at full speed) also counts for it.
+      const stars = effectiveStars(path, step, progress);
       const node: Placed = {
         step,
         x,

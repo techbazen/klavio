@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { useStrings } from '../../i18n';
+import { useLang, useStrings } from '../../i18n';
 import type { Achievement, AchievementId } from './achievements';
 import './progress.css';
 
@@ -26,7 +26,6 @@ const STR = {
     count: '{n} van {total} behaald',
     earned: 'Behaald',
     locked: 'Nog niet behaald',
-    progress: '{cur} / {target}',
     firstImportT: 'Eerste nummer toegevoegd',
     firstImportD: 'Voeg een eigen nummer toe: MIDI, MusicXML, ABC of zelf ingespeeld.',
     firstSessionT: 'Eerste noten',
@@ -57,7 +56,6 @@ const STR = {
     count: '{n} of {total} earned',
     earned: 'Earned',
     locked: 'Not earned yet',
-    progress: '{cur} / {target}',
     firstImportT: 'First song added',
     firstImportD: 'Add a song of your own: MIDI, MusicXML, ABC or recorded.',
     firstSessionT: 'First notes',
@@ -102,6 +100,7 @@ const ICONS: Record<AchievementId, LucideIcon> = {
 
 export function Achievements({ items, goalMin }: { items: Achievement[] | undefined; goalMin: number }) {
   const t = useStrings(STR);
+  const lang = useLang();
   const earned = items?.filter((a) => a.earned).length ?? 0;
   const total = items?.length ?? 12;
 
@@ -152,7 +151,7 @@ export function Achievements({ items, goalMin }: { items: Achievement[] | undefi
                         <span className="pg-ach-bar" aria-hidden="true">
                           <span style={{ width: `${ratio * 100}%` }} />
                         </span>
-                        <span className="num small">{t('progress', { cur: formatCur(a), target: a.target })}</span>
+                        <span className="num small">{formatProgress(a, lang)}</span>
                       </span>
                     )}
                   </span>
@@ -164,7 +163,18 @@ export function Achievements({ items, goalMin }: { items: Achievement[] | undefi
   );
 }
 
-function formatCur(a: Achievement): string {
+/** "6% / 90%", "1,5 / 10 u", "6 / 10 min", "2 / 5". */
+function formatProgress(a: Achievement, lang: 'nl' | 'en'): string {
   const v = Math.min(a.cur, a.target);
-  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  const num = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+  switch (a.id) {
+    case 'firstMastered':
+      return `${num.format(v)}% / ${num.format(a.target)}%`;
+    case 'tenHours':
+      return `${num.format(v)} / ${num.format(a.target)} ${lang === 'en' ? 'h' : 'u'}`;
+    case 'dailyGoal':
+      return `${num.format(v)} / ${num.format(a.target)} min`;
+    default:
+      return `${num.format(v)} / ${num.format(a.target)}`;
+  }
 }

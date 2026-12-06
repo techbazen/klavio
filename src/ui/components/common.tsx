@@ -28,7 +28,8 @@ export function ProgressRing({ value, size = 44, stroke = 5, color = 'var(--righ
     <span style={{ position: 'relative', width: size, height: size, display: 'inline-grid', placeItems: 'center', flex: 'none' }}>
       <svg width={size} height={size} style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)' }} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line)" strokeWidth={stroke} />
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${c * v} ${c}`} />
+        {/* a round line cap on a zero-length dash would still paint a dot: draw nothing at 0 */}
+        {v > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${c * v} ${c}`} />}
       </svg>
       <span style={{ position: 'relative', fontSize: Math.max(10, size * 0.26), fontWeight: 700 }} className="num">
         {children}
@@ -137,8 +138,9 @@ export function Cover({ song, w = 440, h = 300, style, className }: { song: Song
 export function DifficultyDots({ value }: { value: number }) {
   // 1..10 mapped to 5 dots
   const filled = Math.max(1, Math.min(5, Math.round(value / 2)));
+  const en = useAppStore((s) => s.settings.language) === 'en';
   return (
-    <span className="row" style={{ gap: 3 }} aria-label={`moeilijkheid ${value}/10`}>
+    <span className="row" style={{ gap: 3 }} role="img" aria-label={`${en ? 'Difficulty' : 'Moeilijkheid'} ${value}/10`}>
       {Array.from({ length: 5 }, (_, i) => (
         <span key={i} style={{ width: 7, height: 7, borderRadius: 4, background: i < filled ? 'var(--felt)' : 'var(--line-2)' }} />
       ))}
@@ -192,8 +194,10 @@ export function Segmented<T extends string>({ value, options, onChange, dark }: 
   );
 }
 
+/** "m:ss" (rounded to whole seconds first, so 59.7 s is "1:00", never "0:60"). */
 export function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const total = Number.isFinite(sec) ? Math.max(0, Math.round(sec)) : 0;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
 }

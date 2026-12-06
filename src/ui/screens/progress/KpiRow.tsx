@@ -1,7 +1,7 @@
 import { Clock, Flame, ListChecks, Snowflake, Timer, Trophy } from 'lucide-react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useLang, useStrings } from '../../i18n';
-import { formatPracticeTime, type StatsView } from '../home/stats';
+import { formatPracticeTime, minutesLabel, type StatsView } from '../home/stats';
 import './progress.css';
 
 const STR = {
@@ -12,6 +12,7 @@ const STR = {
     freezes: '{n} bevriezers over',
     freeze1: '1 bevriezer over',
     bestStreak: 'Record: {n} weken',
+    bestStreak1: 'Record: 1 week',
     freezeHint: 'Elke 4 weken op rij verdien je een bevriezer. Die redt je reeks als je een week overslaat.',
     noStreak: 'Speel deze week om te starten',
     week: 'Deze week',
@@ -32,6 +33,7 @@ const STR = {
     freezes: '{n} freezes left',
     freeze1: '1 freeze left',
     bestStreak: 'Best: {n} weeks',
+    bestStreak1: 'Best: 1 week',
     freezeHint: 'Every 4 weeks in a row earns a streak freeze. It saves your streak if you skip a week.',
     noStreak: 'Play this week to start',
     week: 'This week',
@@ -118,12 +120,14 @@ export function KpiRow({
       </span>
     ) : stats.weekStreak === 0 ? (
       t('noStreak')
+    ) : stats.bestWeekStreak === 1 ? (
+      t('bestStreak1')
     ) : (
       t('bestStreak', { n: stats.bestWeekStreak })
     );
 
   const totalSessions = stats.sessionsCount;
-  const avgMin = totalSessions > 0 ? Math.max(1, Math.round(stats.totalPracticeSec / 60 / totalSessions)) : 0;
+  const avgMin = totalSessions > 0 ? minutesLabel(stats.totalPracticeSec / 60 / totalSessions) : '0';
 
   return (
     <div className="pg-kpis">
@@ -141,7 +145,7 @@ export function KpiRow({
         index={1}
         tone="felt"
         label={t('week')}
-        value={Math.round(stats.minutesThisWeek)}
+        value={minutesLabel(stats.minutesThisWeek)}
         unit="min"
         sub={t('weekGoal', { n: goalMin * 7 })}
       />

@@ -5,7 +5,7 @@
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-.sd-back { margin: 0 0 10px -12px; color: var(--ink-2); gap: 4px; }
+.btn.sd-back { margin: 0 0 10px -12px; color: var(--ink-2); gap: 4px; min-height: 44px; }
 .sd-back:hover { color: var(--ink); }
 
 .sd-hero, .sd-path-card, .sd-practice, .sd-stats { animation: sd-rise 0.42s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
@@ -247,14 +247,18 @@
 .sd-opt-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .sd-tempo-value { font-size: 15px; font-weight: 700; color: var(--ink); text-transform: none; letter-spacing: 0; }
 .sd-opt .seg { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
+.sd-opt .seg button { min-height: 48px; padding: 0 18px; font-size: 15px; }
+/* the switch stays 56x32 visually but gets a 48px+ touch area */
+.sd-toggle-row .toggle::before { content: ''; position: absolute; inset: -9px -6px; }
 .sd-tempo-row { display: flex; align-items: center; gap: 12px; }
 .sd-range { flex: 1; --fill: 60%; }
+input[type='range'].sd-range { height: 44px; }
 input[type='range'].sd-range::-webkit-slider-runnable-track {
   background: linear-gradient(90deg, var(--felt) 0 var(--fill), var(--line-2) var(--fill) 100%);
 }
 input[type='range'].sd-range::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--felt); }
 .sd-presets { display: flex; gap: 8px; flex-wrap: wrap; }
-.sd-presets .chip { min-width: 64px; justify-content: center; min-height: 40px; }
+.sd-presets .chip { min-width: 68px; justify-content: center; min-height: 46px; }
 .sd-caption { font-size: 13px; color: var(--ink-2); line-height: 1.4; }
 .sd-toggles { justify-content: center; gap: 12px; }
 .sd-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; }
@@ -323,7 +327,7 @@ input[type='range'].sd-range::-moz-range-progress { height: 6px; border-radius: 
   background: var(--surface); border: 1px solid var(--line);
 }
 .sd-stat-text { display: flex; flex-direction: column; min-width: 0; }
-.sd-stat-value { font-size: 22px; font-weight: 700; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-stat-value { font-size: 21px; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
 .sd-stat-label { font-size: 13px; color: var(--ink-2); }
 
 /* ---------------------------------------------------------------- states & dialog */

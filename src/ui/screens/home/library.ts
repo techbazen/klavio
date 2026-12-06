@@ -6,17 +6,18 @@ import { useAppStore } from '../../appStore';
 import { repo } from '../../data';
 import type { Lang } from '../../i18n';
 import { navigate } from '../../router';
+import { loadPrefs, performPlayConfig, stepPlayConfig } from '../song/helpers';
 
 /** The fields of a learning-path step these screens use (see src/practice/path.ts). */
 export interface StepInfo {
   key: string;
   sectionId: string | null;
   title: string;
-  titleEn?: string;
+  titleEn: string;
   hands: HandsSel;
   mode: PracticeMode;
   speed: number;
-  range?: { startBeat: number; endBeat: number } | null;
+  range: { startBeat: number; endBeat: number };
 }
 
 export interface SongInsight {
@@ -106,28 +107,21 @@ export function bestResult(insight: SongInsight, key: string): StepResult | unde
   return insight.progress?.best[key];
 }
 
-/** Hand the Player a step to start with, then open it. */
-export function playStep(songId: string, step: StepInfo, lang: Lang) {
-  useAppStore.getState().setPlayConfig({
-    songId,
-    stepKey: step.key,
-    opts: { mode: step.mode, hands: step.hands, speed: step.speed, loop: step.range ?? null },
-    arrangement: 'full',
-    stepTitle: stepTitle(step, lang),
-  });
-  navigate({ name: 'play', id: songId });
+/**
+ * Hand the Player a step to start with, then open it. Uses the same config as the song page
+ * (section loop, the song's version / metronome / auto-play preferences), so "Verder" on Home
+ * and tapping that step on the song page start exactly the same exercise.
+ */
+export function playStep(song: Song, step: StepInfo, lang: Lang) {
+  useAppStore.getState().setPlayConfig(stepPlayConfig(song, step, loadPrefs(song.id), lang));
+  navigate({ name: 'play', id: song.id });
 }
 
 /** Play the whole song with both hands at full tempo (used once a song is mastered). */
-export function playWholeSong(songId: string, title: string) {
-  useAppStore.getState().setPlayConfig({
-    songId,
-    stepKey: null,
-    opts: { mode: 'play', hands: 'both', speed: 1, loop: null },
-    arrangement: 'full',
-    stepTitle: title,
-  });
-  navigate({ name: 'play', id: songId });
+export function playWholeSong(insight: SongInsight) {
+  const { song, steps } = insight;
+  useAppStore.getState().setPlayConfig(performPlayConfig(song, steps, loadPrefs(song.id), song.title));
+  navigate({ name: 'play', id: song.id });
 }
 
 /** Live songs without soft-deleted tombstones. */

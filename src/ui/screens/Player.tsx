@@ -146,6 +146,9 @@ const STR = {
 
 type T = ReturnType<typeof useStrings<typeof STR.nl>>;
 
+// Diagnostics / e2e tests: the learning path exactly as the player builds it.
+debugHook.path = { buildLearningPath, nextRecommendedStep };
+
 function defaultConfig(id: string): PlayConfig {
   return { songId: id, stepKey: null, opts: { mode: 'learn', hands: 'both', speed: 1 }, arrangement: 'full' };
 }

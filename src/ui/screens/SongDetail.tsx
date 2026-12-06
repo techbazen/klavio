@@ -16,7 +16,7 @@ import {
   savePrefs,
   sectionLabel,
   starsOf,
-  stepLoop,
+  stepPlayConfig,
   type PathStep,
   type Prefs,
 } from './song/helpers';
@@ -140,22 +140,7 @@ function SongDetailView({ song, progress, t }: { song: Song; progress: SongProgr
     navigate({ name: 'play', id: song.id });
   };
 
-  const startStep = (step: PathStep) => {
-    launch({
-      songId: song.id,
-      stepKey: step.key,
-      opts: {
-        mode: step.mode,
-        hands: step.hands,
-        speed: step.speed,
-        metronome: prefs.metronome,
-        autoplayOtherHand: step.hands !== 'both' && prefs.autoplayOtherHand,
-        loop: stepLoop(step, song),
-      },
-      arrangement: prefs.arrangement,
-      stepTitle: lang === 'en' ? step.titleEn : step.title,
-    });
-  };
+  const startStep = (step: PathStep) => launch(stepPlayConfig(song, step, prefs, lang));
 
   const startFree = (override?: Partial<Prefs>) => {
     const p = { ...prefs, ...override };

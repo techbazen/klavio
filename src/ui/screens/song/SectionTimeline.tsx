@@ -7,7 +7,7 @@ import { sectionColor, sectionLabel, sectionStars, type PathStep } from './helpe
 import type { SongStrings } from './strings';
 
 const ROLL_H = 92;
-const MIN_COL = 64;
+const MIN_COL = 76;
 
 interface Props {
   song: Song;

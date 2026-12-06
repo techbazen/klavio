@@ -90,7 +90,11 @@ export default function Home() {
   const starter = useMemo(() => {
     if (!insights?.length) return undefined;
     const pool = insights.some((i) => i.song.source === 'builtin') ? insights.filter((i) => i.song.source === 'builtin') : insights;
-    return [...pool].sort((a, b) => a.song.difficulty - b.song.difficulty || a.durationSec - b.durationSec)[0];
+    // easiest first; among equals keep the curated library order (newest createdAt first:
+    // "Altijd is Kortjakje ziek" leads the built-ins), then the shortest
+    return [...pool].sort(
+      (a, b) => a.song.difficulty - b.song.difficulty || b.song.createdAt - a.song.createdAt || a.durationSec - b.durationSec,
+    )[0];
   }, [insights]);
 
   const workout = useMemo(() => (insights && sessions.data ? buildWorkout(insights, sessions.data) : undefined), [insights, sessions.data]);
