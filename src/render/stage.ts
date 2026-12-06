@@ -41,6 +41,27 @@ export interface StageExtras {
 
 const FONT = '"Lexend Variable", "Lexend", system-ui, sans-serif';
 const MUSIC_FONT = '"Noto Music", "Bravura", serif';
+/** Diatonic steps shown on the grand staff (top and bottom of the panel). */
+const STAFF_D_MIN = 12;
+const STAFF_D_MAX = 45;
+/** Staff and ledger lines: the see-through ink over paper, as one opaque colour, so lines that
+ * overlap (the header's and the paper's) never add up to a darker stripe. */
+const STAFF_LINE = mix(THEME.paper, THEME.ink, 0.55);
+
+interface StaffLayer {
+  c: HTMLCanvasElement;
+  g: CanvasRenderingContext2D;
+  /** Where the layer goes on the stage, in device pixels. */
+  ox: number;
+  oy: number;
+}
+interface StaffLayers {
+  key: string;
+  model: StaffModel;
+  paper: StaffLayer;
+  header: StaffLayer;
+}
+type StaffGeom = ReturnType<Stage['staffGeom']>;
 
 interface NoteGeom {
   startSec: number;
@@ -80,7 +101,11 @@ export class Stage {
    * with its shadow and the staff lines (under the notes), and the header with clefs, key and
    * time signature (over the notes, which slide beneath it).
    */
-  private staffCache: { key: string; model: StaffModel; paper: HTMLCanvasElement; header: HTMLCanvasElement; pad: number } | null = null;
+  private staffCache: StaffLayers | null = null;
+  /** Offscreen canvases could not be made: paint the staff straight onto the stage. */
+  private layersUnavailable = false;
+  /** Ink box of music glyphs per font, to place accidentals on their line or space. */
+  private glyphBoxes = new Map<string, { asc: number; desc: number }>();
   opts: StageOptions = {
     view: 'waterfall',
     noteNames: 'letters',
@@ -108,6 +133,11 @@ export class Stage {
   }
 
   private onFontsLoaded = () => {
+    this.staffCache = null;
+    this.glyphBoxes.clear();
+  };
+
+  private dropStaffCache = () => {
     this.staffCache = null;
   };
 
@@ -212,6 +242,7 @@ export class Stage {
       this.fallBottom = this.kbTop - 8;
     } else {
       this.staffH = 0;
+      this.staffCache = null; // no sheet music: free the cached layers
       this.fallTop = 0;
       this.fallBottom = this.kbTop - 8;
     }
@@ -709,149 +740,183 @@ export class Stage {
 
   // ------------------------------------------------------------------ staff
 
-  /**
-   * The parts of the staff that do not move (the paper with its shadow and the staff lines, and
-   * the clef / key / time header), drawn once into offscreen canvases and reused every frame.
-   * Fewer draw calls per frame (no blur shadow, no web-font glyphs), and the fixed parts are
-   * pixel-identical from frame to frame, so nothing in them can shimmer.
-   */
-  private staffLayers(model: StaffModel, x0: number, top: number, W: number, H: number, headerW: number) {
+  /** Layout of the staff panel, shared by its cached layers and the scrolling notes. */
+  private staffGeom(model: StaffModel) {
+    const x0 = 8;
+    const W = this.W - 16;
+    const top = this.staffTop;
+    const H = this.staffH;
     const dpr = this.dpr;
-    const key = `${W}x${H}@${dpr}|${x0}|${top}|${headerW}`;
-    if (this.staffCache && this.staffCache.key === key && this.staffCache.model === model) return this.staffCache;
-    if (typeof document === 'undefined') return null;
-    const pad = 24;
-    const half = H / (45 - 12);
-    const yOf = (d: number) => top + (45 - d) * half;
+    // vertical layout: diatonic steps 12..45 mapped into H (half = half a staff space)
+    const half = H / (STAFF_D_MAX - STAFF_D_MIN);
+    const yOf = (d: number) => top + (STAFF_D_MAX - d) * half;
     const lineW = Math.max(1, half * 0.12);
-    const make = (w: number, h: number) => {
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.ceil(w * dpr));
-      c.height = Math.max(1, Math.ceil(h * dpr));
-      const g = c.getContext('2d');
-      return g ? { c, g } : null;
-    };
-    // whole device pixels: an odd width centred on a pixel's middle, an even one on its edge
+    // staff and ledger lines on whole device pixels: an odd width centred on a pixel's middle,
+    // an even one on a pixel edge. Noteheads use the same y, so they sit exactly on their line.
     const lineDev = Math.max(1, Math.round(lineW * dpr));
-    const staffLines = (g: CanvasRenderingContext2D, from: number, to: number) => {
-      // opaque (the see-through ink over paper): where the header's lines overlap the paper's
-      // under the fade, they must not add up to a darker stripe
-      g.strokeStyle = mix(THEME.paper, '#1A1720', 0.55);
-      g.lineWidth = lineDev / dpr;
-      for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
-        for (let i = 0; i < 5; i++) {
-          const y = (Math.round(yOf(base + i * 2) * dpr) + (lineDev % 2 ? 0.5 : 0)) / dpr;
-          g.beginPath();
-          g.moveTo(from, y);
-          g.lineTo(to, y);
-          g.stroke();
-        }
+    const lineY = (d: number) => (Math.round(yOf(d) * dpr) + (lineDev % 2 ? 0.5 : 0)) / dpr;
+    const fifths = Math.abs(model.fifths);
+    const tsDigits = Math.max(String(model.timeSig.num).length, String(model.timeSig.den).length);
+    // header: clef, key signature, time signature, then a 16 px fade under which notes slide away
+    const ksX = x0 + 15 + half * 7;
+    const tsX = ksX + fifths * half * 1.5 + half * (1.6 + (tsDigits - 1) * 1.1);
+    const headerW = Math.round(Math.max(70, 32 + half * (9.8 + (tsDigits - 1) * 2.2) + fifths * half * 1.5));
+    const snap = (v: number) => Math.round(v * dpr) / dpr;
+    return { x0, W, top, H, dpr, half, yOf, lineW, lineDev, lineY, ksX, tsX, headerW, fadeX: snap(x0 + headerW - 16), fadeEnd: snap(x0 + headerW + 6), snap };
+  }
+
+  private strokeStaffLines(g: CanvasRenderingContext2D, geo: StaffGeom, from: number, to: number) {
+    g.strokeStyle = STAFF_LINE;
+    g.lineWidth = geo.lineDev / geo.dpr;
+    g.beginPath();
+    for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
+      for (let i = 0; i < 5; i++) {
+        const y = geo.lineY(base + i * 2);
+        g.moveTo(from, y);
+        g.lineTo(to, y);
       }
+    }
+    g.stroke();
+  }
+
+  /** The paper with its soft shadow, and the staff lines. */
+  private paintPaper(g: CanvasRenderingContext2D, geo: StaffGeom) {
+    const { x0, top, W, H } = geo;
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,0.4)';
+    g.shadowBlur = 12; // in device pixels: shadows ignore the transform
+    g.fillStyle = THEME.paper;
+    roundRect(g, x0, top, W, H, 14);
+    g.fill();
+    g.restore();
+    g.save();
+    roundRect(g, x0, top, W, H, 14);
+    g.clip();
+    this.strokeStaffLines(g, geo, x0 + 10, x0 + W - 10);
+    g.restore();
+  }
+
+  /** The header over the notes: a paper panel with fade, staff lines, clefs, key and time. */
+  private paintHeader(g: CanvasRenderingContext2D, model: StaffModel, geo: StaffGeom) {
+    const { x0, top, W, H, half, yOf, lineW, ksX, tsX, fadeX, fadeEnd } = geo;
+    g.save();
+    roundRect(g, x0, top, W, H, 14);
+    g.clip();
+    const hg = g.createLinearGradient(fadeX, 0, fadeEnd, 0);
+    hg.addColorStop(0, THEME.paper);
+    hg.addColorStop(1, withAlpha(THEME.paper, 0));
+    g.fillStyle = THEME.paper;
+    g.fillRect(x0, top, fadeX - x0, H);
+    g.fillStyle = hg;
+    g.fillRect(fadeX, top, fadeEnd - fadeX, H);
+    // the staff lines run on through the clefs, as on printed music (through the fade they are
+    // drawn every frame, over the notes sliding beneath it: see drawStaff)
+    this.strokeStaffLines(g, geo, x0 + 10, fadeX);
+    g.fillStyle = THEME.ink;
+    // Noto Music draws a clef for a staff one em high. The G clef's baseline is the bottom line,
+    // which puts its curl round the G line; the F clef's two dots are centred 0.6325 em above its
+    // baseline, and they must straddle the F line.
+    const clefPx = Math.round(half * 7.6);
+    g.font = `${clefPx}px ${MUSIC_FONT}`;
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    g.fillText('𝄞', x0 + 15, yOf(TREBLE_BOTTOM));
+    g.fillText('𝄢', x0 + 15, yOf(BASS_BOTTOM + 6) + 0.6325 * clefPx);
+    // brace line
+    g.fillRect(x0 + 10, yOf(TREBLE_TOP), Math.max(2, lineW * 2), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
+    // key signature
+    g.font = `${Math.round(half * 3.4)}px ${MUSIC_FONT}`;
+    g.textAlign = 'center';
+    for (const staffName of ['treble', 'bass'] as const) {
+      keySigPositions(model.fifths, staffName).forEach((p, i) => {
+        g.fillText(p.glyph, ksX + i * half * 1.5, this.accidentalBaseline(g, p.glyph, yOf(p.d)));
+      });
+    }
+    // time signature
+    g.textBaseline = 'middle';
+    g.font = `800 ${Math.round(half * 3.6)}px ${FONT}`;
+    for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
+      g.fillText(String(model.timeSig.num), tsX, yOf(base + 6));
+      g.fillText(String(model.timeSig.den), tsX, yOf(base + 2));
+    }
+    g.restore();
+  }
+
+  /**
+   * Baseline (textBaseline 'alphabetic', current font) that puts an accidental on its line or
+   * space at y: a sharp or natural centred on it, a flat with its bowl round it (as engraved:
+   * the bottom about 0.29 of its height below the line). Measured, so it holds for any font.
+   */
+  private accidentalBaseline(g: CanvasRenderingContext2D, glyph: string, y: number): number {
+    const key = `${g.font}|${glyph}`;
+    let m = this.glyphBoxes.get(key);
+    if (!m) {
+      const t = g.measureText(glyph);
+      m = { asc: t.actualBoundingBoxAscent || 0, desc: t.actualBoundingBoxDescent || 0 };
+      this.glyphBoxes.set(key, m);
+    }
+    return glyph === '♭' ? y + 0.29 * (m.asc + m.desc) - m.desc : y + (m.asc - m.desc) / 2;
+  }
+
+  /**
+   * The parts of the staff that do not move (paper, shadow and staff lines; the header with clefs,
+   * key and time signature), painted once into offscreen canvases and reused every frame: fewer
+   * draw calls (no blur, no web-font glyphs) and pixel-identical from frame to frame. Each layer
+   * sits on whole device pixels of the main canvas, so it is copied 1:1, never resampled.
+   */
+  private staffLayers(model: StaffModel, geo: StaffGeom): StaffLayers | null {
+    if (this.layersUnavailable || typeof document === 'undefined') return null;
+    const { x0, top, W, H, dpr, headerW } = geo;
+    const key = `${this.W}x${this.H}@${dpr}|${top}|${H}|${headerW}`;
+    if (this.staffCache && this.staffCache.key === key && this.staffCache.model === model) return this.staffCache;
+    this.staffCache = null;
+    const make = (x: number, y: number, w: number, h: number): StaffLayer | null => {
+      const ox = Math.floor(x * dpr);
+      const oy = Math.floor(y * dpr);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.ceil((x + w) * dpr) - ox);
+      c.height = Math.max(1, Math.ceil((y + h) * dpr) - oy);
+      const g = c.getContext('2d');
+      if (!g) return null;
+      // a lost and restored canvas comes back empty: paint the layers again
+      c.addEventListener('contextrestored', this.dropStaffCache);
+      g.setTransform(dpr, 0, 0, dpr, -ox, -oy);
+      return { c, g, ox, oy };
     };
-
-    // paper, its soft shadow and the staff lines
-    const paper = make(W + pad * 2, H + pad * 2);
-    if (!paper) return null;
-    {
-      const g = paper.g;
-      g.setTransform(dpr, 0, 0, dpr, (pad - x0) * dpr, (pad - top) * dpr);
-      g.save();
-      g.shadowColor = 'rgba(0,0,0,0.4)';
-      g.shadowBlur = 12 * dpr;
-      g.fillStyle = THEME.paper;
-      roundRect(g, x0, top, W, H, 14);
-      g.fill();
-      g.restore();
-      g.save();
-      roundRect(g, x0, top, W, H, 14);
-      g.clip();
-      staffLines(g, x0 + 10, x0 + W - 10);
-      g.restore();
+    const pad = 24; // room for the shadow
+    const paper = make(x0 - pad, top - pad, W + pad * 2, H + pad * 2);
+    const header = paper && make(x0, top, headerW + 6, H);
+    if (!paper || !header) {
+      this.layersUnavailable = true; // paint straight onto the stage from now on
+      return null;
     }
-
-    // header: a paper panel (so scrolled notes slide beneath it), staff lines, clefs, key, time
-    const hw = headerW + 6;
-    const header = make(hw, H);
-    if (!header) return null;
-    {
-      const g = header.g;
-      g.setTransform(dpr, 0, 0, dpr, -x0 * dpr, -top * dpr);
-      roundRect(g, x0, top, W, H, 14);
-      g.clip();
-      const hg = g.createLinearGradient(x0 + headerW - 16, 0, x0 + headerW + 6, 0);
-      hg.addColorStop(0, THEME.paper);
-      hg.addColorStop(1, withAlpha(THEME.paper, 0));
-      g.fillStyle = THEME.paper;
-      g.fillRect(x0, top, headerW - 16, H);
-      g.fillStyle = hg;
-      g.fillRect(x0 + headerW - 16, top, 22, H);
-      // the staff lines run on through the clefs, as on printed music
-      staffLines(g, x0 + 10, x0 + hw);
-      g.fillStyle = THEME.ink;
-      // Noto Music draws its clefs for a staff one em high, with the baseline on the bottom line:
-      // the G clef's curl then sits on the G line and the F clef's dots around the F line
-      g.textAlign = 'left';
-      g.textBaseline = 'alphabetic';
-      g.font = `${Math.round(half * 7.6)}px ${MUSIC_FONT}`;
-      g.fillText('𝄞', x0 + 15, yOf(TREBLE_BOTTOM));
-      g.fillText('𝄢', x0 + 15, yOf(BASS_BOTTOM));
-      g.textAlign = 'center';
-      // brace line
-      g.fillRect(x0 + 10, yOf(TREBLE_TOP), Math.max(2, lineW * 2), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
-      // key signature
-      g.font = `${Math.round(half * 3.4)}px ${MUSIC_FONT}`;
-      g.textBaseline = 'middle';
-      const ksX = x0 + 15 + half * 7;
-      for (const staffName of ['treble', 'bass'] as const) {
-        keySigPositions(model.fifths, staffName).forEach((p, i) => {
-          g.fillText(p.glyph, ksX + i * half * 1.5, yOf(p.d) + (p.glyph === '♭' ? -half * 0.5 : 0));
-        });
-      }
-      // time signature
-      const tsX = ksX + Math.abs(model.fifths) * half * 1.5 + half * 1.6;
-      g.font = `800 ${Math.round(half * 3.6)}px ${FONT}`;
-      for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
-        g.fillText(String(model.timeSig.num), tsX, yOf(base + 6));
-        g.fillText(String(model.timeSig.den), tsX, yOf(base + 2));
-      }
-    }
-    this.staffCache = { key, model, paper: paper.c, header: header.c, pad };
+    this.paintPaper(paper.g, geo);
+    this.paintHeader(header.g, model, geo);
+    this.staffCache = { key, model, paper, header };
     return this.staffCache;
+  }
+
+  private blit(layer: StaffLayer) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(layer.c, layer.ox, layer.oy);
+    ctx.restore();
   }
 
   private drawStaff(frame: FrameState) {
     const model = this.staff;
     if (!model) return;
     const ctx = this.ctx;
-    const x0 = 8;
-    const W = this.W - 16;
-    const top = this.staffTop;
-    const H = this.staffH;
-
-    // vertical layout: diatonic 13..44 mapped into H
-    const dMin = 12;
-    const dMax = 45;
-    const half = H / (dMax - dMin);
-    const yOf = (d: number) => top + (dMax - d) * half;
-    const lineW = Math.max(1, half * 0.12);
-
-    // clef, key and time signature, then the fade (16 px) under which notes slide away
-    const headerW = Math.round(Math.max(70, 32 + half * 9.8 + Math.abs(model.fifths) * half * 1.5));
-    // snap the scrolling parts to whole device pixels: no sub-pixel shimmer on thin lines
-    const dpr = this.dpr;
-    const snap = (v: number) => Math.round(v * dpr) / dpr;
+    const geo = this.staffGeom(model);
+    const { x0, W, top, H, half, yOf, lineW, lineY, headerW, snap } = geo;
     const playX = snap(x0 + headerW + (W - headerW) * 0.2);
     const ppb = model.pxPerBeatHint * Math.max(0.8, Math.min(1.6, half / 7));
-    const layers = this.staffLayers(model, x0, top, W, H, headerW);
+    const layers = this.staffLayers(model, geo);
 
     // paper + staff lines
-    if (layers) {
-      ctx.drawImage(layers.paper, x0 - layers.pad, top - layers.pad, layers.paper.width / dpr, layers.paper.height / dpr);
-    } else {
-      ctx.fillStyle = THEME.paper;
-      roundRect(ctx, x0, top, W, H, 14);
-      ctx.fill();
-    }
+    if (layers) this.blit(layers.paper);
+    else this.paintPaper(ctx, geo);
     ctx.save();
     roundRect(ctx, x0, top, W, H, 14);
     ctx.clip();
@@ -861,11 +926,16 @@ export class Stage {
     ctx.font = `600 ${Math.max(9, Math.round(half * 1.4))}px ${FONT}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
+    // from the top edge of the top line to the bottom edge of the bottom line, whole device pixels
+    const lineHalf = geo.lineDev / geo.dpr / 2;
+    const barTop = lineY(TREBLE_TOP) - lineHalf;
+    const barBottom = lineY(BASS_BOTTOM) + lineHalf;
+    const barW = Math.max(1, Math.round(lineW * 1.3 * geo.dpr)) / geo.dpr;
     for (const bar of model.bars) {
       const x = snap(playX + (bar.startBeat - frame.beat) * ppb);
       if (x < x0 + headerW - 4) continue;
       if (x > x0 + W) break;
-      ctx.fillRect(x, yOf(TREBLE_TOP), Math.max(1, lineW * 1.3), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
+      ctx.fillRect(x, barTop, barW, barBottom - barTop);
       ctx.fillStyle = 'rgba(26,23,32,0.4)';
       ctx.fillText(String(bar.index + 1), x + 3, yOf(TREBLE_TOP) - 4);
       ctx.fillStyle = 'rgba(26,23,32,0.6)';
@@ -899,29 +969,28 @@ export class Stage {
       if (st === NS_HIT || st === NS_HIT_WAIT) color = this.handDeep(n.hand);
       else if (st === NS_MISSED) color = THEME.missed;
       else if (st === NS_AUTO && n.start <= frame.beat) color = withAlpha(this.handDeep(n.hand), 0.55);
-      const y = yOf(sn.d);
+      const y = lineY(sn.d);
       const staffBase = sn.staff === 'treble' ? TREBLE_BOTTOM : BASS_BOTTOM;
       const staffTopD = staffBase + 8;
       // ledger lines
-      ctx.strokeStyle = withAlpha(THEME.ink, 0.6);
-      ctx.lineWidth = lineW;
-      if (sn.d < staffBase) {
-        for (let d = staffBase - 2; d >= sn.d - (sn.d % 2 === staffBase % 2 ? 0 : 1); d -= 2) {
-          if (d < sn.d - 1) break;
-          const ly = Math.round(yOf(d)) + 0.5;
-          ctx.beginPath();
-          ctx.moveTo(x - headRx * 1.7, ly);
-          ctx.lineTo(x + headRx * 1.7, ly);
-          ctx.stroke();
+      if (sn.d < staffBase || sn.d > staffTopD) {
+        ctx.strokeStyle = STAFF_LINE;
+        ctx.lineWidth = geo.lineDev / geo.dpr;
+        ctx.beginPath();
+        if (sn.d < staffBase) {
+          // down to the note's own line, or to the line just above a note in a space
+          for (let d = staffBase - 2; d >= sn.d; d -= 2) {
+            ctx.moveTo(x - headRx * 1.7, lineY(d));
+            ctx.lineTo(x + headRx * 1.7, lineY(d));
+          }
+        } else {
+          // up to the note's own line, or to the line just below a note in a space
+          for (let d = staffTopD + 2; d <= sn.d; d += 2) {
+            ctx.moveTo(x - headRx * 1.7, lineY(d));
+            ctx.lineTo(x + headRx * 1.7, lineY(d));
+          }
         }
-      } else if (sn.d > staffTopD) {
-        for (let d = staffTopD + 2; d <= sn.d; d += 2) {
-          const ly = Math.round(yOf(d)) + 0.5;
-          ctx.beginPath();
-          ctx.moveTo(x - headRx * 1.7, ly);
-          ctx.lineTo(x + headRx * 1.7, ly);
-          ctx.stroke();
-        }
+        ctx.stroke();
       }
       // duration tail (light bar showing how long to hold) for mine
       if (mine && st !== NS_MISSED) {
@@ -940,8 +1009,8 @@ export class Stage {
         ctx.fillStyle = color;
         ctx.font = `${Math.round(half * 3.4)}px ${MUSIC_FONT}`;
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(sn.acc, x - headRx * 2.4, y + (sn.acc === '♭' ? -half * 0.5 : 0));
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(sn.acc, x - headRx * 2.4, this.accidentalBaseline(ctx, sn.acc, y));
       }
       // notehead
       ctx.save();
@@ -990,8 +1059,8 @@ export class Stage {
     for (const s of stems.values()) {
       ctx.strokeStyle = s.color;
       const sx = snap(s.up ? s.x + headRx * 0.92 : s.x - headRx * 0.92);
-      const y1 = s.up ? yOf(s.dmin) : yOf(s.dmax);
-      const y2 = s.up ? yOf(s.dmax) - stemLen : yOf(s.dmin) + stemLen;
+      const y1 = s.up ? lineY(s.dmin) : lineY(s.dmax);
+      const y2 = s.up ? lineY(s.dmax) - stemLen : lineY(s.dmin) + stemLen;
       ctx.beginPath();
       ctx.moveTo(sx, y1);
       ctx.lineTo(sx, y2);
@@ -1006,7 +1075,14 @@ export class Stage {
     }
 
     // header (clefs, key, time) over a paper panel so scrolled notes slide beneath it
-    if (layers) ctx.drawImage(layers.header, x0, top, layers.header.width / dpr, layers.header.height / dpr);
+    if (layers) this.blit(layers.header);
+    else this.paintHeader(ctx, model, geo);
+    // staff lines through the header's fade, over the notes fading out beneath it: 'darken'
+    // keeps the lines whole over the paper while a note darker than a line stays on top
+    ctx.save();
+    ctx.globalCompositeOperation = 'darken';
+    this.strokeStaffLines(ctx, geo, geo.fadeX, geo.fadeEnd);
+    ctx.restore();
     void MIDDLE_C;
     void BASS_TOP;
 

@@ -323,7 +323,8 @@ export class PlayerController {
     // a new size clears the canvas, and this runs after this frame's drawing: draw again right
     // away, or the cleared (black) canvas would show for a frame
     const ro = new ResizeObserver(() => {
-      if (this.stage.resize() && !this.destroyed) this.stage.draw(this.engine.frame(), this.lastExtras);
+      if (this.destroyed) return;
+      if (this.stage.resize()) this.stage.draw(this.engine.frame(), this.lastExtras);
     });
     ro.observe(cv);
     this.unsubs.push(() => {
