@@ -62,6 +62,8 @@ interface StaffLayers {
   header: StaffLayer;
   /** Redrawn every frame: the notes fading out under the header. */
   strip: StaffLayer;
+  /** Alpha ramp across the strip, kept with the strip (its transform never changes). */
+  mask: CanvasGradient;
 }
 
 /** True while a canvas' context is lost (GPU reset); always false where the browser cannot tell. */
@@ -895,12 +897,16 @@ export class Stage {
     const header = paper && make(x0, top, fadeEnd - x0, H);
     const strip = header && make(fadeX, top, fadeEnd - fadeX, H);
     if (!paper || !header || !strip) {
+      for (const l of [paper, header, strip]) if (l) this.freeLayer(l);
       this.layersUnavailable = true; // paint straight onto the stage from now on
       return null;
     }
     this.paintPaper(paper.g, geo);
     this.paintHeader(header.g, model, geo);
-    this.staffCache = { key, model, paper, header, strip };
+    const mask = strip.g.createLinearGradient(fadeX, 0, fadeEnd, 0);
+    mask.addColorStop(0, 'rgba(0,0,0,0)');
+    mask.addColorStop(1, 'rgba(0,0,0,1)');
+    this.staffCache = { key, model, paper, header, strip, mask };
     return this.staffCache;
   }
 
@@ -909,11 +915,13 @@ export class Stage {
     const c = this.staffCache;
     this.staffCache = null;
     if (!c) return;
-    for (const l of [c.paper, c.header, c.strip]) {
-      l.c.removeEventListener('contextrestored', this.dropStaffCache);
-      l.c.width = 0;
-      l.c.height = 0;
-    }
+    for (const l of [c.paper, c.header, c.strip]) this.freeLayer(l);
+  }
+
+  private freeLayer(l: StaffLayer) {
+    l.c.removeEventListener('contextrestored', this.dropStaffCache);
+    l.c.width = 0;
+    l.c.height = 0;
   }
 
   private blit(layer: StaffLayer) {
@@ -965,13 +973,24 @@ export class Stage {
       this.drawScore(g, frame, model, geo, playX, ppb, fadeX, fadeEnd);
       g.save();
       g.globalCompositeOperation = 'destination-in';
-      const mask = g.createLinearGradient(fadeX, 0, fadeEnd, 0);
-      mask.addColorStop(0, 'rgba(0,0,0,0)');
-      mask.addColorStop(1, 'rgba(0,0,0,1)');
-      g.fillStyle = mask;
+      g.fillStyle = layers.mask;
       g.fillRect(fadeX, top, fadeEnd - fadeX, H);
       g.restore();
       this.blit(layers.strip);
+    } else {
+      // no layers (rare: no canvas memory, or a GPU reset): fade in a few bands of rising opacity
+      const n = 5;
+      const bw = (fadeEnd - fadeX) / n;
+      for (let i = 0; i < n; i++) {
+        const a = fadeX + i * bw;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(a, top, bw, H);
+        ctx.clip();
+        ctx.globalAlpha = (i + 0.5) / n;
+        this.drawScore(ctx, frame, model, geo, playX, ppb, a, a + bw);
+        ctx.restore();
+      }
     }
     void MIDDLE_C;
     void BASS_TOP;
