@@ -22,8 +22,13 @@ function Run([string]$what) {
 }
 
 Step "Node.js en Firebase CLI controleren"
-try { $node = (& node --version) } catch { throw "Node.js ontbreekt. Installeer Node 20 of nieuwer via https://nodejs.org en probeer opnieuw." }
+$nodeHelp = "Installeer de nieuwste LTS-versie van Node.js: 'winget install OpenJS.NodeJS.LTS' (of via https://nodejs.org), sluit daarna PowerShell, open een nieuw venster en start dit script opnieuw."
+try { $node = (& node --version) } catch { throw "Node.js ontbreekt. $nodeHelp" }
 Write-Host "Node $node"
+# the test tools (jsdom, undici) and the Firebase SDK need a recent Node: 22.22+, 24.15+ or 26+
+$nv = [version]($node.Trim().TrimStart('v'))
+$nodeOk = ($nv.Major -eq 22 -and $nv -ge [version]'22.22.2') -or ($nv.Major -eq 24 -and $nv -ge [version]'24.15.0') -or ($nv.Major -ge 26)
+if (-not $nodeOk) { throw "Node $node is te oud voor Klavio (nodig: 22.22 of nieuwer, of 24.15 of nieuwer). $nodeHelp" }
 try { $fb = (& cmd /c "firebase --version") } catch { $fb = $null }
 if (-not $fb) { throw "Firebase CLI ontbreekt. Installeer met: npm install -g firebase-tools" }
 Write-Host "Firebase CLI $fb"
