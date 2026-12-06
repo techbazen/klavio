@@ -75,6 +75,12 @@ export class Stage {
   readonly fx = new Fx();
   private keyFlash = new Map<number, { t: number; color: string; wrong: boolean }>();
   private bgGrad: CanvasGradient | null = null;
+  /**
+   * The static parts of the sheet music, drawn once per layout instead of every frame: the paper
+   * with its shadow and the staff lines (under the notes), and the header with clefs, key and
+   * time signature (over the notes, which slide beneath it).
+   */
+  private staffCache: { key: string; model: StaffModel; paper: HTMLCanvasElement; header: HTMLCanvasElement; pad: number } | null = null;
   opts: StageOptions = {
     view: 'waterfall',
     noteNames: 'letters',
@@ -96,6 +102,18 @@ export class Stage {
     if (!ctx) throw new Error('Canvas 2D not supported');
     this.ctx = ctx;
     this.resize();
+    // the clef / accidental glyphs come from a web font that loads on first use: once it is in,
+    // draw the cached header again with the real glyphs instead of the fallback font
+    document.fonts?.addEventListener?.('loadingdone', this.onFontsLoaded);
+  }
+
+  private onFontsLoaded = () => {
+    this.staffCache = null;
+  };
+
+  destroy() {
+    document.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
+    this.staffCache = null;
   }
 
   setOptions(p: Partial<StageOptions>) {
@@ -145,14 +163,26 @@ export class Stage {
     return { ...this.range };
   }
 
-  resize() {
+  /**
+   * Match the bitmap to the canvas' size on screen. Returns true when it changed: the bitmap is
+   * then cleared, so the caller should draw again right away (not wait for the next frame).
+   */
+  resize(): boolean {
     const r = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.W = Math.max(1, Math.round(r.width));
-    this.H = Math.max(1, Math.round(r.height));
-    this.canvas.width = Math.round(this.W * this.dpr);
-    this.canvas.height = Math.round(this.H * this.dpr);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(1, Math.round(r.width));
+    const H = Math.max(1, Math.round(r.height));
+    const bw = Math.round(W * dpr);
+    const bh = Math.round(H * dpr);
+    // assigning width/height clears the canvas, even to the same value: only on a real change
+    if (W === this.W && H === this.H && dpr === this.dpr && this.canvas.width === bw && this.canvas.height === bh) return false;
+    this.dpr = dpr;
+    this.W = W;
+    this.H = H;
+    this.canvas.width = bw;
+    this.canvas.height = bh;
     this.relayout();
+    return true;
   }
 
   setTopInset(px: number) {
@@ -679,6 +709,116 @@ export class Stage {
 
   // ------------------------------------------------------------------ staff
 
+  /**
+   * The parts of the staff that do not move (the paper with its shadow and the staff lines, and
+   * the clef / key / time header), drawn once into offscreen canvases and reused every frame.
+   * Fewer draw calls per frame (no blur shadow, no web-font glyphs), and the fixed parts are
+   * pixel-identical from frame to frame, so nothing in them can shimmer.
+   */
+  private staffLayers(model: StaffModel, x0: number, top: number, W: number, H: number, headerW: number) {
+    const dpr = this.dpr;
+    const key = `${W}x${H}@${dpr}|${x0}|${top}|${headerW}`;
+    if (this.staffCache && this.staffCache.key === key && this.staffCache.model === model) return this.staffCache;
+    if (typeof document === 'undefined') return null;
+    const pad = 24;
+    const half = H / (45 - 12);
+    const yOf = (d: number) => top + (45 - d) * half;
+    const lineW = Math.max(1, half * 0.12);
+    const make = (w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.ceil(w * dpr));
+      c.height = Math.max(1, Math.ceil(h * dpr));
+      const g = c.getContext('2d');
+      return g ? { c, g } : null;
+    };
+    // whole device pixels: an odd width centred on a pixel's middle, an even one on its edge
+    const lineDev = Math.max(1, Math.round(lineW * dpr));
+    const staffLines = (g: CanvasRenderingContext2D, from: number, to: number) => {
+      // opaque (the see-through ink over paper): where the header's lines overlap the paper's
+      // under the fade, they must not add up to a darker stripe
+      g.strokeStyle = mix(THEME.paper, '#1A1720', 0.55);
+      g.lineWidth = lineDev / dpr;
+      for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
+        for (let i = 0; i < 5; i++) {
+          const y = (Math.round(yOf(base + i * 2) * dpr) + (lineDev % 2 ? 0.5 : 0)) / dpr;
+          g.beginPath();
+          g.moveTo(from, y);
+          g.lineTo(to, y);
+          g.stroke();
+        }
+      }
+    };
+
+    // paper, its soft shadow and the staff lines
+    const paper = make(W + pad * 2, H + pad * 2);
+    if (!paper) return null;
+    {
+      const g = paper.g;
+      g.setTransform(dpr, 0, 0, dpr, (pad - x0) * dpr, (pad - top) * dpr);
+      g.save();
+      g.shadowColor = 'rgba(0,0,0,0.4)';
+      g.shadowBlur = 12 * dpr;
+      g.fillStyle = THEME.paper;
+      roundRect(g, x0, top, W, H, 14);
+      g.fill();
+      g.restore();
+      g.save();
+      roundRect(g, x0, top, W, H, 14);
+      g.clip();
+      staffLines(g, x0 + 10, x0 + W - 10);
+      g.restore();
+    }
+
+    // header: a paper panel (so scrolled notes slide beneath it), staff lines, clefs, key, time
+    const hw = headerW + 6;
+    const header = make(hw, H);
+    if (!header) return null;
+    {
+      const g = header.g;
+      g.setTransform(dpr, 0, 0, dpr, -x0 * dpr, -top * dpr);
+      roundRect(g, x0, top, W, H, 14);
+      g.clip();
+      const hg = g.createLinearGradient(x0 + headerW - 16, 0, x0 + headerW + 6, 0);
+      hg.addColorStop(0, THEME.paper);
+      hg.addColorStop(1, withAlpha(THEME.paper, 0));
+      g.fillStyle = THEME.paper;
+      g.fillRect(x0, top, headerW - 16, H);
+      g.fillStyle = hg;
+      g.fillRect(x0 + headerW - 16, top, 22, H);
+      // the staff lines run on through the clefs, as on printed music
+      staffLines(g, x0 + 10, x0 + hw);
+      g.fillStyle = THEME.ink;
+      // Noto Music draws its clefs for a staff one em high, with the baseline on the bottom line:
+      // the G clef's curl then sits on the G line and the F clef's dots around the F line
+      g.textAlign = 'left';
+      g.textBaseline = 'alphabetic';
+      g.font = `${Math.round(half * 7.6)}px ${MUSIC_FONT}`;
+      g.fillText('𝄞', x0 + 15, yOf(TREBLE_BOTTOM));
+      g.fillText('𝄢', x0 + 15, yOf(BASS_BOTTOM));
+      g.textAlign = 'center';
+      // brace line
+      g.fillRect(x0 + 10, yOf(TREBLE_TOP), Math.max(2, lineW * 2), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
+      // key signature
+      g.font = `${Math.round(half * 3.4)}px ${MUSIC_FONT}`;
+      g.textBaseline = 'middle';
+      const ksX = x0 + 15 + half * 7;
+      for (const staffName of ['treble', 'bass'] as const) {
+        keySigPositions(model.fifths, staffName).forEach((p, i) => {
+          g.fillText(p.glyph, ksX + i * half * 1.5, yOf(p.d) + (p.glyph === '♭' ? -half * 0.5 : 0));
+        });
+      }
+      // time signature
+      const tsX = ksX + Math.abs(model.fifths) * half * 1.5 + half * 1.6;
+      g.font = `800 ${Math.round(half * 3.6)}px ${FONT}`;
+      for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
+        g.fillText(String(model.timeSig.num), tsX, yOf(base + 6));
+        g.fillText(String(model.timeSig.den), tsX, yOf(base + 2));
+      }
+    }
+    this.staffCache = { key, model, paper: paper.c, header: header.c, pad };
+    return this.staffCache;
+  }
+
   private drawStaff(frame: FrameState) {
     const model = this.staff;
     if (!model) return;
@@ -687,17 +827,6 @@ export class Stage {
     const W = this.W - 16;
     const top = this.staffTop;
     const H = this.staffH;
-    // paper
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.4)';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = THEME.paper;
-    roundRect(ctx, x0, top, W, H, 14);
-    ctx.fill();
-    ctx.restore();
-    ctx.save();
-    roundRect(ctx, x0, top, W, H, 14);
-    ctx.clip();
 
     // vertical layout: diatonic 13..44 mapped into H
     const dMin = 12;
@@ -706,22 +835,26 @@ export class Stage {
     const yOf = (d: number) => top + (dMax - d) * half;
     const lineW = Math.max(1, half * 0.12);
 
-    const headerW = Math.round(Math.max(70, half * 9 + Math.abs(model.fifths) * half * 1.6));
-    const playX = x0 + headerW + (W - headerW) * 0.2;
+    // clef, key and time signature, then the fade (16 px) under which notes slide away
+    const headerW = Math.round(Math.max(70, 32 + half * 9.8 + Math.abs(model.fifths) * half * 1.5));
+    // snap the scrolling parts to whole device pixels: no sub-pixel shimmer on thin lines
+    const dpr = this.dpr;
+    const snap = (v: number) => Math.round(v * dpr) / dpr;
+    const playX = snap(x0 + headerW + (W - headerW) * 0.2);
     const ppb = model.pxPerBeatHint * Math.max(0.8, Math.min(1.6, half / 7));
+    const layers = this.staffLayers(model, x0, top, W, H, headerW);
 
-    // staff lines
-    ctx.strokeStyle = 'rgba(26,23,32,0.55)';
-    ctx.lineWidth = lineW;
-    for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
-      for (let i = 0; i < 5; i++) {
-        const y = Math.round(yOf(base + i * 2)) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(x0 + 10, y);
-        ctx.lineTo(x0 + W - 10, y);
-        ctx.stroke();
-      }
+    // paper + staff lines
+    if (layers) {
+      ctx.drawImage(layers.paper, x0 - layers.pad, top - layers.pad, layers.paper.width / dpr, layers.paper.height / dpr);
+    } else {
+      ctx.fillStyle = THEME.paper;
+      roundRect(ctx, x0, top, W, H, 14);
+      ctx.fill();
     }
+    ctx.save();
+    roundRect(ctx, x0, top, W, H, 14);
+    ctx.clip();
 
     // bar lines
     ctx.fillStyle = 'rgba(26,23,32,0.6)';
@@ -729,10 +862,10 @@ export class Stage {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     for (const bar of model.bars) {
-      const x = playX + (bar.startBeat - frame.beat) * ppb;
+      const x = snap(playX + (bar.startBeat - frame.beat) * ppb);
       if (x < x0 + headerW - 4) continue;
       if (x > x0 + W) break;
-      ctx.fillRect(Math.round(x), yOf(TREBLE_TOP), Math.max(1, lineW * 1.3), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
+      ctx.fillRect(x, yOf(TREBLE_TOP), Math.max(1, lineW * 1.3), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
       ctx.fillStyle = 'rgba(26,23,32,0.4)';
       ctx.fillText(String(bar.index + 1), x + 3, yOf(TREBLE_TOP) - 4);
       ctx.fillStyle = 'rgba(26,23,32,0.6)';
@@ -756,7 +889,7 @@ export class Stage {
     const stems = new Map<string, { x: number; dmin: number; dmax: number; up: boolean; flags: number; color: string }>();
     for (const sn of model.notes) {
       const n = sn.note;
-      const x = playX + (n.start - frame.beat) * ppb;
+      const x = snap(playX + (n.start - frame.beat) * ppb);
       if (x < x0 + headerW - headRx * 3 || x > x0 + W + 40) continue;
       if (x + n.dur * ppb < x0 + headerW - 4) continue;
       const st = frame.noteStatus[n.id];
@@ -856,7 +989,7 @@ export class Stage {
     ctx.lineWidth = Math.max(1.2, half * 0.22);
     for (const s of stems.values()) {
       ctx.strokeStyle = s.color;
-      const sx = s.up ? s.x + headRx * 0.92 : s.x - headRx * 0.92;
+      const sx = snap(s.up ? s.x + headRx * 0.92 : s.x - headRx * 0.92);
       const y1 = s.up ? yOf(s.dmin) : yOf(s.dmax);
       const y2 = s.up ? yOf(s.dmax) - stemLen : yOf(s.dmin) + stemLen;
       ctx.beginPath();
@@ -873,38 +1006,7 @@ export class Stage {
     }
 
     // header (clefs, key, time) over a paper panel so scrolled notes slide beneath it
-    const hg = ctx.createLinearGradient(x0 + headerW - 16, 0, x0 + headerW + 6, 0);
-    hg.addColorStop(0, THEME.paper);
-    hg.addColorStop(1, withAlpha(THEME.paper, 0));
-    ctx.fillStyle = THEME.paper;
-    ctx.fillRect(x0, top, headerW - 16, H);
-    ctx.fillStyle = hg;
-    ctx.fillRect(x0 + headerW - 16, top, 22, H);
-    ctx.fillStyle = THEME.ink;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.font = `${Math.round(half * 7.6)}px ${MUSIC_FONT}`;
-    ctx.fillText('𝄞', x0 + 14 + half * 2, yOf(TREBLE_BOTTOM + 2) + half * 0.1);
-    ctx.font = `${Math.round(half * 7.6)}px ${MUSIC_FONT}`;
-    ctx.fillText('𝄢', x0 + 14 + half * 2, yOf(BASS_BOTTOM + 6) + half * 0.15);
-    // brace line
-    ctx.fillRect(x0 + 10, yOf(TREBLE_TOP), Math.max(2, lineW * 2), yOf(BASS_BOTTOM) - yOf(TREBLE_TOP));
-    // key signature
-    ctx.font = `${Math.round(half * 3.4)}px ${MUSIC_FONT}`;
-    ctx.textBaseline = 'middle';
-    const ksX = x0 + 14 + half * 5;
-    for (const staffName of ['treble', 'bass'] as const) {
-      keySigPositions(model.fifths, staffName).forEach((p, i) => {
-        ctx.fillText(p.glyph, ksX + i * half * 1.5, yOf(p.d) + (p.glyph === '♭' ? -half * 0.5 : 0));
-      });
-    }
-    // time signature
-    const tsX = ksX + Math.abs(model.fifths) * half * 1.5 + half * 1.6;
-    ctx.font = `800 ${Math.round(half * 3.6)}px ${FONT}`;
-    for (const base of [TREBLE_BOTTOM, BASS_BOTTOM]) {
-      ctx.fillText(String(model.timeSig.num), tsX, yOf(base + 6));
-      ctx.fillText(String(model.timeSig.den), tsX, yOf(base + 2));
-    }
+    if (layers) ctx.drawImage(layers.header, x0, top, layers.header.width / dpr, layers.header.height / dpr);
     void MIDDLE_C;
     void BASS_TOP;
 

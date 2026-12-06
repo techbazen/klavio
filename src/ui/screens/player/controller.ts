@@ -70,6 +70,7 @@ export class PlayerController {
   private soundingTouch = new Set<number>();
   private autoUntil = new Map<number, number>();
   private destroyed = false;
+  private lastExtras = { hintLevel: 0, waitingSec: 0 };
   private wakeLock: { release: () => Promise<void> } | null = null;
   private startedAtMs = 0;
   private activeMs = 0;
@@ -319,7 +320,11 @@ export class PlayerController {
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
     cv.addEventListener('lostpointercapture', up);
-    const ro = new ResizeObserver(() => this.stage.resize());
+    // a new size clears the canvas, and this runs after this frame's drawing: draw again right
+    // away, or the cleared (black) canvas would show for a frame
+    const ro = new ResizeObserver(() => {
+      if (this.stage.resize() && !this.destroyed) this.stage.draw(this.engine.frame(), this.lastExtras);
+    });
     ro.observe(cv);
     this.unsubs.push(() => {
       cv.removeEventListener('pointerdown', down);
@@ -341,7 +346,8 @@ export class PlayerController {
     const waiting = frame.status === 'waiting';
     const waitingSec = waiting ? (now - this.waitingSince) / 1000 : 0;
     const hintLevel = waiting && frame.mode === 'learn' && this.free ? 1 : waiting && frame.mode === 'learn' ? (this.wrongWhileWaiting >= 3 || waitingSec > 4.5 ? 2 : waitingSec > 1.5 || this.wrongWhileWaiting >= 1 ? 1 : 0) : 0;
-    this.stage.draw(frame, { hintLevel, waitingSec });
+    this.lastExtras = { hintLevel, waitingSec };
+    this.stage.draw(frame, this.lastExtras);
     // practice-time accounting: count time while actively playing/waiting
     const st = frame.status;
     if (st === 'playing' || st === 'waiting' || st === 'countin') {
@@ -546,6 +552,7 @@ export class PlayerController {
       getInputService().hub.emit({ type: 'off', midi, velocity: 0, timeMs: performance.now(), source: 'touch' });
     this.pointerKeys.clear();
     this.engine.stop();
+    this.stage.destroy();
     getAudioEngine().allNotesOff();
     this.releaseWakeLock();
   }
